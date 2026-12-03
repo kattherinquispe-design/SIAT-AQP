@@ -3092,9 +3092,9 @@
         return {
           magnitud: mag, profundidad_km: Number(Math.abs(c[2] || 15).toFixed(1)),
           epicentro: p.place || 'USGS', lat: slat, lng: slng, distancia_km: dkm,
-          radio_impacto_km: mag >= 5 ? 130 : 40, horas_atras: hrs,
-          nivel_gravedad: mag >= 5.5 ? 4 : (mag >= 5 ? 3 : (mag >= 4 ? 2 : 1)),
-          fuente: 'USGS Live', usuario_dentro_zona: (dkm <= (mag >= 5 ? 130 : 40) && hrs <= 2)
+          radio_impacto_km: mag >= 6 ? 120 : (mag >= 5 ? 55 : 25), horas_atras: hrs,
+          nivel_gravedad: mag >= 5.5 ? 4 : (mag >= 5 ? 3 : (mag >= 4.5 ? 2 : 1)),
+          fuente: 'USGS Live', usuario_dentro_zona: (mag >= 4.5 && dkm <= (mag >= 6 ? 120 : (mag >= 5 ? 55 : 25)) && hrs <= 1)
         };
       });
       const s0 = sismos[0] || { magnitud: 0, epicentro: 'Sin sismos en 500 km', distancia_km: 0, usuario_dentro_zona: false };
