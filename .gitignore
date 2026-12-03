@@ -1,0 +1,44 @@
+﻿# Archivos de compilacion Android, Gradle y binarios (no subir binarios/build al repositorio)
+*.apk
+*.apk.idsig
+*.idsig
+*.aab
+*.ap_
+*.dex
+*.class
+bin/
+gen/
+out/
+build/
+build_apk_temp/
+.gradle/
+local.properties
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Python y entornos virtuales
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+env/
+
+# Credenciales y llaves sensibles
+.env
+*.env
+*firebase*adminsdk*.json
+serviceAccountKey.json
+*.jks
+*.keystore
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+
+*.hprof
+
+resumen.txt
