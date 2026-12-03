@@ -2410,24 +2410,8 @@
     });
   }
 
-  // CORRECCION ERROR #7: Detector de sacudida fisica por acelerometro web (devicemotion)
-  let ultimoSismoWebMs = 0;
-  if (window.DeviceMotionEvent) {
-    window.addEventListener('devicemotion', (ev) => {
-      const acc = ev.accelerationIncludingGravity;
-      if (!acc) return;
-      const total = Math.sqrt((acc.x || 0) ** 2 + (acc.y || 0) ** 2 + (acc.z || 0) ** 2);
-      if (total < 1.0) return; // Ignorar lecturas nulas (0,0,0) de navegadores de escritorio sin acelerometro
-      const delta = Math.abs(total - 9.81);
-      const ahora = Date.now();
-      if (delta > 7.5 && (ahora - ultimoSismoWebMs) > 20000) {
-        ultimoSismoWebMs = ahora;
-        const gImpacto = Number((delta / 9.81).toFixed(2));
-        const magEst = Number(Math.min(7.4, 4.8 + gImpacto).toFixed(1));
-        dispararDeteccionSismicaAutomaticaEnUbicacion(magEst, gImpacto, `${perfilActual.distrito} (Acelerómetro GPS)`);
-      }
-    });
-  }
+  // Anti-falsas alarmas: NO disparar sismo por movimiento normal del telefono (acelerometro web desactivado para alertas falsas).
+  // Las alertas SOLO se disparan cuando un evento oficial o simulacion COE cae estrictamente DENTRO del radio de la ubicacion GPS real del usuario.
 
   /**
    * Clasificador estricto de decision por voz: diferencia claramente entre "SÍ" y "NO"
@@ -3393,10 +3377,18 @@
         if (micLbl) { micLbl.style.color = estiloMax.color_text; micLbl.textContent = `${iconoPorNivel(nivelMax)} ${principal.accion}`; }
       }
 
-      // Regla estricta: SOLO emitir los 2 audios en Nivel >= 3 y NUNCA re-disparar si ya respondio o confirmo SOS
+      // Regla estricta: SOLO emitir alerta si el usuario esta realmente DENTRO del radio de impacto en su ubicacion GPS
+      let dentroRadioReal = Boolean(data.usuario_en_zona_alerta);
+      if (data.simulacion_activa && data.simulacion_activa.activa && typeof data.simulacion_activa.lat === 'number' && typeof data.simulacion_activa.lng === 'number') {
+        const distSimRealKm = calcDistMetros(perfilActual.latitud, perfilActual.longitud, data.simulacion_activa.lat, data.simulacion_activa.lng) / 1000.0;
+        const radioSimRealKm = Number(data.simulacion_activa.radio_km || 6);
+        if (distSimRealKm > radioSimRealKm) {
+          dentroRadioReal = false;
+        }
+      }
       const simIdClave = (data.simulacion_activa && data.simulacion_activa.activa && data.simulacion_activa.id) ? data.simulacion_activa.id : '';
       const claveAlerta = `${simIdClave}|` + alertas.filter(a => Number(a.nivel_gravedad) >= 3).map(a => `${a.tipo}:${a.nivel_gravedad}`).join('|');
-      if (nivelMax >= 3 && claveAlerta && claveAlerta !== ultimaAlertaFenomenoClave && claveAlerta !== alertaRespondidaClave && !senalSosConfirmada && !esperandoConfirmacionVoz && !timerSegundoAudio) {
+      if (dentroRadioReal && nivelMax >= 3 && claveAlerta && claveAlerta !== ultimaAlertaFenomenoClave && claveAlerta !== alertaRespondidaClave && !senalSosConfirmada && !esperandoConfirmacionVoz && !timerSegundoAudio) {
         ultimaAlertaFenomenoClave = claveAlerta;
         const esSismoGrave = principal.tipo === 'SISMO';
         dispararAlertaGraveDosAudios({

@@ -80,8 +80,8 @@ def main():
         """<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.cayma.alertasos"
-    android:versionCode="7"
-    android:versionName="3.2-SIM-REALTIME">
+    android:versionCode="8"
+    android:versionName="3.3-GPS-STRICT">
 
     <uses-sdk
         android:minSdkVersion="21"
@@ -314,50 +314,8 @@ public class SismoGuardianService extends Service implements SensorEventListener
 
     @Override
     public void onSensorChanged(SensorEvent event) {
-        if (event != null && event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
-            float x = event.values[0];
-            float y = event.values[1];
-            float z = event.values[2];
-            double total = Math.sqrt(x * x + y * y + z * z);
-            double delta = Math.abs(total - SensorManager.GRAVITY_EARTH);
-            long ahora = System.currentTimeMillis();
-
-            // Aunque la app este cerrada o la pantalla apagada, habla la señal de voz y guarda la ubicacion
-            if (delta > 7.5 && (ahora - ultimoSismoBgMs) > 25000L) {
-                ultimoSismoBgMs = ahora;
-                double impactoG = Math.round((delta / 9.81) * 100.0) / 100.0;
-                double richter = Math.min(7.8, Math.max(4.8, Math.round((4.5 + impactoG * 2.5) * 10.0) / 10.0));
-
-                SharedPreferences prefs = getSharedPreferences("alerta_arequipa_bg_prefs", MODE_PRIVATE);
-                String lat = prefs.getString("last_lat", "-16.3485");
-                String lng = prefs.getString("last_lng", "-71.5458");
-                prefs.edit()
-                    .putString("ultimo_sismo_bg", "M" + richter + " (" + impactoG + " G) en " + lat + "," + lng)
-                    .putLong("ultimo_sismo_ts", ahora)
-                    .apply();
-
-                String mensajeVoz = "Alerta sísmica detectada en segundo plano en tu ubicación. "
-                    + "Magnitud de impacto: " + richter + " grados Richter. "
-                    + "¿Necesitas ayuda? Responde SÍ para enviar tu ubicación o NO para cancelar.";
-
-                if (tts != null && ttsReady) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        tts.speak(mensajeVoz, TextToSpeech.QUEUE_FLUSH, null, "bg_sismo_voice");
-                    } else {
-                        tts.speak(mensajeVoz, TextToSpeech.QUEUE_FLUSH, null);
-                    }
-                }
-
-                // Traer la actividad al frente para escuchar la confirmacion de voz
-                try {
-                    Intent bringFront = new Intent(this, MainActivity.class);
-                    bringFront.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                    bringFront.putExtra("SISMO_SEGUNDO_PLANO_MAG", richter);
-                    bringFront.putExtra("SISMO_SEGUNDO_PLANO_G", impactoG);
-                    startActivity(bringFront);
-                } catch (Exception ignored) {}
-            }
-        }
+        // Anti-falsas alarmas: no disparar alertas de sismo por movimientos normales del celular (caminar/bolsillo/mesa).
+        // Las alertas sismicas y de fenomenos se validan estrictamente por ubicacion GPS dentro del radio de impacto real.
     }
 
     @Override

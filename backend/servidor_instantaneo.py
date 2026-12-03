@@ -538,24 +538,25 @@ def _parse_iso_to_ms(iso_str: str) -> int:
 
 
 def _clasificar_sismo_real(mag: float, dist_km: float, horas_atras: float) -> tuple[float, int, bool]:
-    """Devuelve (radio_impacto_km, nivel_gravedad_1_a_4, usuario_dentro_zona_activa)."""
+    """Devuelve (radio_impacto_km, nivel_gravedad_1_a_4, usuario_dentro_zona_activa).
+    Estricto: solo alerta cuando el usuario esta realmente dentro del radio de impacto sentido."""
     if mag >= 6.0:
-        radio = 240.0
+        radio = 120.0
         nivel = 4
-        ventana_h = 2.0
+        ventana_h = 1.0
     elif mag >= 5.0:
-        radio = 130.0
-        nivel = 4 if (mag >= 5.5 and dist_km <= 45.0) else 3
-        ventana_h = 2.0
-    elif mag >= 4.0:
-        radio = 65.0
-        nivel = 2
-        ventana_h = 1.5
-    else:
+        radio = 55.0
+        nivel = 4 if (mag >= 5.5 and dist_km <= 30.0) else 3
+        ventana_h = 1.0
+    elif mag >= 4.5:
         radio = 25.0
+        nivel = 2
+        ventana_h = 0.75
+    else:
+        radio = 12.0
         nivel = 1
-        ventana_h = 0.5
-    dentro_activa = (dist_km <= radio) and (horas_atras <= ventana_h)
+        ventana_h = 0.25
+    dentro_activa = (mag >= 4.5) and (dist_km <= radio) and (horas_atras <= ventana_h)
     return radio, nivel, dentro_activa
 
 
@@ -765,7 +766,8 @@ def obtener_fenomenos_en_vivo_sync(lat: float = -16.3425, lng: float = -71.5467,
         sim_radio_cfg = float(sim_cfg.get("radio_km", 50.0))
         sim_zona_cfg = str(sim_cfg.get("zona_objetivo") or "Toda Arequipa")
         dist_sim_km = round(calcular_distancia_metros(lat, lng, sim_lat_cfg, sim_lng_cfg) / 1000.0, 2)
-        sim_en_alcance = bool(modo_coe or sim_cfg.get("toda_arequipa") or (dist_sim_km <= sim_radio_cfg))
+        # Estricto: en la App SOLO entra en alerta si la ubicacion GPS real esta DENTRO del radio elegido (dist <= radio_km)
+        sim_en_alcance = bool(modo_coe or (dist_sim_km <= sim_radio_cfg))
 
     if ext_risks.SIMULACRO_SISMO_IGP_ACTIVO:
         sismo = dict(ext_risks.SIMULACRO_SISMO_IGP_ACTIVO)
