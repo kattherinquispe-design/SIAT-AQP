@@ -40,9 +40,37 @@ MAX_BODY_BYTES = 262_144  # 256 KB anti-DoS
 ALLOWED_ORIGINS = {
     "http://localhost:8000",
     "http://127.0.0.1:8000",
+    "http://149.34.50.150",
+    "https://siat-aqp.149-34-50-150.sslip.io",
     "https://siat-aqp.web.app",
     "https://siat-aqp.firebaseapp.com",
 }
+
+# Estado global sincronizado (RAM + Firebase Firestore) de la simulacion elegida por el COE
+SIMULACION_ZONA_ACTIVA: dict | None = None
+
+
+def _publicar_simulacion_firebase(sim_obj: dict | None) -> None:
+    """Publica o limpia la simulacion activa en Firebase Firestore para push en tiempo real (<1s) a todas las Apps."""
+    payload = {
+        "tipo_doc": "simulacion_broadcast",
+        "categoria": "simulacion_broadcast",
+        "activa": bool(sim_obj and sim_obj.get("activa")),
+        "id": (sim_obj or {}).get("id", ""),
+        "tipo": (sim_obj or {}).get("tipo", ""),
+        "zona_objetivo": (sim_obj or {}).get("zona_objetivo", "Toda Arequipa"),
+        "toda_arequipa": bool((sim_obj or {}).get("toda_arequipa", True)),
+        "lat": float((sim_obj or {}).get("lat", -16.3989)),
+        "lng": float((sim_obj or {}).get("lng", -71.5350)),
+        "radio_km": float((sim_obj or {}).get("radio_km", 50.0)),
+        "magnitud": float((sim_obj or {}).get("magnitud", 5.6)),
+        "epicentro": (sim_obj or {}).get("epicentro", "Arequipa"),
+        "timestamp": (sim_obj or {}).get("timestamp") or datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        FIREBASE_CLIENT.upsert_doc("directorio_emergencia", "__simulacion_activa__", payload)
+    except Exception:
+        pass
 
 # Rate limiter por IP en memoria (ventana deslizante de 60 segundos)
 _RATE_LIMIT_LOCK = threading.Lock()
@@ -555,10 +583,10 @@ def _obtener_igp_peru_sync(anio: int) -> list:
     return _CACHE_IGP_PERU[1] if _CACHE_IGP_PERU[1] else []
 
 
-def obtener_fenomenos_en_vivo_sync(lat: float = -16.3425, lng: float = -71.5467, usar_cache: bool = True) -> dict:
-    clave_cache = f"{round(lat, 2)},{round(lng, 2)}"
+def obtener_fenomenos_en_vivo_sync(lat: float = -16.3425, lng: float = -71.5467, usar_cache: bool = True, modo_coe: bool = False) -> dict:
+    clave_cache = f"{round(lat, 2)},{round(lng, 2)},{int(modo_coe)}"
     ahora_mono = time.monotonic()
-    if usar_cache:
+    if usar_cache and not SIMULACION_ZONA_ACTIVA:
         with _CACHE_LOCK:
             cached = _CACHE_FENOMENOS_VIVO.get(clave_cache)
             if cached and (ahora_mono - cached[0]) < _TTL_FENOMENOS_SEG:
@@ -727,15 +755,29 @@ def obtener_fenomenos_en_vivo_sync(lat: float = -16.3425, lng: float = -71.5467,
     sismos_recientes = sismos_recientes[:15]
     sismos_en_zona = [s for s in sismos_recientes if s["usuario_dentro_zona"]]
 
+    sim_cfg = SIMULACION_ZONA_ACTIVA if (SIMULACION_ZONA_ACTIVA and SIMULACION_ZONA_ACTIVA.get("activa")) else None
+    sim_en_alcance = False
+    sim_lat_cfg, sim_lng_cfg, sim_radio_cfg, sim_zona_cfg = lat, lng, 50.0, "Toda Arequipa"
+    if sim_cfg:
+        sim_lat_cfg = float(sim_cfg.get("lat", -16.3989))
+        sim_lng_cfg = float(sim_cfg.get("lng", -71.5350))
+        sim_radio_cfg = float(sim_cfg.get("radio_km", 50.0))
+        sim_zona_cfg = str(sim_cfg.get("zona_objetivo") or "Toda Arequipa")
+        dist_sim_km = round(calcular_distancia_metros(lat, lng, sim_lat_cfg, sim_lng_cfg) / 1000.0, 2)
+        sim_en_alcance = bool(modo_coe or sim_cfg.get("toda_arequipa") or (dist_sim_km <= sim_radio_cfg))
+
     if ext_risks.SIMULACRO_SISMO_IGP_ACTIVO:
         sismo = dict(ext_risks.SIMULACRO_SISMO_IGP_ACTIVO)
-        s_lat = float(sismo.get("lat") if sismo.get("lat") is not None else sismo.get("lat_epicentro", -16.3850))
-        s_lng = float(sismo.get("lng") if sismo.get("lng") is not None else sismo.get("lng_epicentro", -71.5820))
-        s_mag = float(sismo.get("magnitud", 5.4))
+        s_lat = float(sim_lat_cfg if sim_cfg else (sismo.get("lat") if sismo.get("lat") is not None else sismo.get("lat_epicentro", -16.3850)))
+        s_lng = float(sim_lng_cfg if sim_cfg else (sismo.get("lng") if sismo.get("lng") is not None else sismo.get("lng_epicentro", -71.5820)))
+        s_mag = float(sim_cfg.get("magnitud", sismo.get("magnitud", 5.6)) if sim_cfg else sismo.get("magnitud", 5.4))
         s_dist_km = round(calcular_distancia_metros(lat, lng, s_lat, s_lng) / 1000.0, 1)
-        s_radio_km = float(sismo.get("radio_impacto_km") or (130.0 if s_mag >= 5.0 else 65.0))
-        s_nivel = 4 if s_mag >= 5.5 else 3
+        s_radio_km = float(sim_radio_cfg if sim_cfg else (sismo.get("radio_impacto_km") or (130.0 if s_mag >= 5.0 else 65.0)))
+        en_zona_sismo = sim_en_alcance if sim_cfg else True
+        s_nivel = (4 if s_mag >= 5.5 else 3) if en_zona_sismo else 0
         cfg_sim = NIVELES_GRAVEDAD[s_nivel]
+        sismo["magnitud"] = s_mag
+        sismo["epicentro"] = (sim_cfg.get("epicentro") if sim_cfg else sismo.get("epicentro")) or f"{sim_zona_cfg}, Arequipa (Simulacro COE)"
         sismo["lat"] = s_lat
         sismo["lng"] = s_lng
         sismo["distancia_km"] = s_dist_km
@@ -743,7 +785,8 @@ def obtener_fenomenos_en_vivo_sync(lat: float = -16.3425, lng: float = -71.5467,
         sismo["radio_impacto_km"] = s_radio_km
         sismo["horas_atras"] = 0.0
         sismo["zona_segura_recomendada"] = zona_segura
-        sismo["usuario_dentro_zona"] = True
+        sismo["hay_sismo_reciente"] = en_zona_sismo
+        sismo["usuario_dentro_zona"] = en_zona_sismo
         sismo["nivel_gravedad"] = s_nivel
         sismo["severidad"] = cfg_sim["etiqueta"]
         sismo["color_hex"] = cfg_sim["color_hex"]
@@ -751,7 +794,7 @@ def obtener_fenomenos_en_vivo_sync(lat: float = -16.3425, lng: float = -71.5467,
             "id": "simulacro_igp",
             "magnitud": s_mag,
             "profundidad_km": float(sismo.get("profundidad_km", 24.0)),
-            "epicentro": sismo.get("epicentro", "Simulacro IGP Arequipa"),
+            "epicentro": sismo["epicentro"],
             "lat": s_lat,
             "lng": s_lng,
             "tiempo_ms": int(ahora_ms),
@@ -760,10 +803,10 @@ def obtener_fenomenos_en_vivo_sync(lat: float = -16.3425, lng: float = -71.5467,
             "distancia_km": s_dist_km,
             "radio_impacto_km": s_radio_km,
             "horas_atras": 0.0,
-            "nivel_gravedad": s_nivel,
-            "severidad": cfg_sim["etiqueta"],
-            "color_hex": cfg_sim["color_hex"],
-            "usuario_dentro_zona": True,
+            "nivel_gravedad": 4 if s_mag >= 5.5 else 3,
+            "severidad": NIVELES_GRAVEDAD[4 if s_mag >= 5.5 else 3]["etiqueta"],
+            "color_hex": NIVELES_GRAVEDAD[4 if s_mag >= 5.5 else 3]["color_hex"],
+            "usuario_dentro_zona": en_zona_sismo,
         })
     elif sismos_en_zona:
         s0 = max(sismos_en_zona, key=lambda x: (x["nivel_gravedad"], x["magnitud"]))
@@ -967,15 +1010,17 @@ def obtener_fenomenos_en_vivo_sync(lat: float = -16.3425, lng: float = -71.5467,
         "rainviewer_radar_lluvias": {"online": True, "modo": "Tiles Radar en Vivo en Mapa App y Web"},
     }
 
-    # 6. Simulacro manual de fenomeno natural (solo si un operador lo activa explicitamente)
-    if ext_risks.SIMULACRO_FENOMENO_ACTIVO:
+    # 6. Simulacro manual de fenomeno natural (evaluado contra zona elegida por el operador COE)
+    fenomeno_sim_aplicado = False
+    if ext_risks.SIMULACRO_FENOMENO_ACTIVO and (sim_en_alcance or not sim_cfg):
         tf = ext_risks.SIMULACRO_FENOMENO_ACTIVO.get("tipo")
+        fenomeno_sim_aplicado = True
         if tf == "lluvia_huaico":
             lluvia = 16.5
             lluvia_activa = True
             caudal["caudal_rio_chili_m3s"] = 135.0
             caudal["alerta_desborde_hidrologico"] = True
-            caudal["nivel_hidrologico"] = "CRÍTICO - DESBORDE TORRENTERA"
+            caudal["nivel_hidrologico"] = f"CRÍTICO - DESBORDE TORRENTERA ({sim_zona_cfg})"
         elif tf == "ceniza_volcanica":
             pm10 = 245.0
             so2 = 118.0
@@ -983,15 +1028,15 @@ def obtener_fenomenos_en_vivo_sync(lat: float = -16.3425, lng: float = -71.5467,
             volcan["pm10_ceniza_ugm3"] = pm10
             volcan["so2_volcanico_ugm3"] = so2
             volcan["alerta_ceniza_volcanica"] = True
-            volcan["estado_volcanico"] = "ALERTA VOLCÁNICA: CAÍDA DE CENIZA"
+            volcan["estado_volcanico"] = f"ALERTA VOLCÁNICA: CAÍDA DE CENIZA ({sim_zona_cfg})"
         elif tf == "tormenta_electrica":
-            lluvia = 9.4
+            lluvia = 11.4
             lluvia_activa = True
             tormenta = True
-            rafagas = 64.0
+            rafagas = 68.0
         elif tf == "helada_viento":
             temp = -2.5
-            rafagas = 52.0
+            rafagas = 62.0
 
     nivel_torrentera = "ALTO" if (lluvia >= 7.5 or caudal["alerta_desborde_hidrologico"]) else ("MODERADO" if lluvia >= 2.0 else "BAJO")
 
@@ -1154,6 +1199,17 @@ def obtener_fenomenos_en_vivo_sync(lat: float = -16.3425, lng: float = -71.5467,
                 lat=ev["lat"], lng=ev["lng"], radio_km=ev["radio_km"], fuente_api="NASA EONET Live API",
             ))
 
+    # Si hay simulacro de fenomeno natural activo, centrar la alerta exactamente en la zona elegida por el COE
+    if fenomeno_sim_aplicado and sim_cfg and alertas_tempranas:
+        for al_s in alertas_tempranas:
+            if al_s.get("tipo") != "SISMO":
+                al_s["lat"] = sim_lat_cfg
+                al_s["lng"] = sim_lng_cfg
+                al_s["radio_km"] = sim_radio_cfg
+                al_s["zona_objetivo"] = sim_zona_cfg
+                if sim_zona_cfg and sim_zona_cfg.lower() not in str(al_s.get("titulo", "")).lower():
+                    al_s["titulo"] = f"{al_s['titulo']} — {sim_zona_cfg}"
+
     # Ordenar de mayor gravedad (4 = CRITICO) a menor (1 = LIGERO)
     alertas_tempranas.sort(key=lambda a: a.get("nivel_gravedad", 0), reverse=True)
     nivel_max = max((a.get("nivel_gravedad", 0) for a in alertas_tempranas), default=0)
@@ -1171,6 +1227,7 @@ def obtener_fenomenos_en_vivo_sync(lat: float = -16.3425, lng: float = -71.5467,
 
     resultado_final = {
         "fuente_clima": "Multi-API Real-Time: IGP Perú (Oficial) + USGS + EMSC + Open-Meteo Clima/Lluvia 6h/CAMS/GloFAS + GDACS ONU + RainViewer",
+        "simulacion_activa": sim_cfg,
         "estado_apis_vivo": estado_apis_vivo,
         "pronostico_lluvia_6h": pronostico_lluvia_6h,
         "ubicacion_evaluada": {"lat": round(lat, 5), "lng": round(lng, 5)},
@@ -1799,7 +1856,9 @@ class AlertaCoeHandler(BaseHTTPRequestHandler):
             return origin
         if origin.startswith("http://localhost:") or origin.startswith("http://127.0.0.1:"):
             return origin
-        return "http://localhost:8000"
+        if not origin or origin == "null" or origin.startswith("file://") or origin.startswith("capacitor://") or origin.startswith("https://localhost"):
+            return "*"
+        return "https://siat-aqp.149-34-50-150.sslip.io"
 
     def _send_security_headers(self):
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -2070,9 +2129,10 @@ class AlertaCoeHandler(BaseHTTPRequestHandler):
         if path == "/api/v1/alertas/fenomenos-naturales":
             lat = self._safe_float((qs.get("lat") or [None])[0], -16.3425)
             lng = self._safe_float((qs.get("lng") or [None])[0], -71.5467)
+            modo_coe = str((qs.get("modo_coe") or ["0"])[0]).strip() in ("1", "true", "yes")
             if lat is None or lng is None:
                 return self._send_json({"detail": "Parámetros lat/lng inválidos."}, 400)
-            return self._send_json(obtener_fenomenos_en_vivo_sync(lat, lng))
+            return self._send_json(obtener_fenomenos_en_vivo_sync(lat, lng, modo_coe=modo_coe))
         if path == "/api/v1/alertas/mapa-calor":
             activas = [a for a in ALERTAS_MEMORIA if a.get("estado") != "ARCHIVADA"]
             clima = obtener_fenomenos_en_vivo_sync(-16.3425, -71.5467)
@@ -2360,33 +2420,75 @@ class AlertaCoeHandler(BaseHTTPRequestHandler):
             return self._send_json(item)
 
         if path == "/api/v1/alertas/fenomenos-naturales/simular":
+            global SIMULACION_ZONA_ACTIVA
             if not self._requerir_admin_coe("POST /fenomenos-naturales/simular"):
                 return
             tf = _limpiar_texto(body.get("tipo_fenomeno"), 40, "lluvia_huaico")
+            zona_obj = _limpiar_texto(body.get("zona_objetivo"), 80, "Toda Arequipa")
+            lat_s = self._safe_float(body.get("latitud"), -16.3989) or -16.3989
+            lng_s = self._safe_float(body.get("longitud"), -71.5350) or -71.5350
+            toda_aqp = bool(body.get("toda_arequipa", zona_obj.lower() in ("toda arequipa", "arequipa completa", "todos")))
+            radio_km = self._safe_float(body.get("radio_km"), 50.0 if toda_aqp else 6.0) or (50.0 if toda_aqp else 6.0)
+            desactivar_alerta_sismica_igp()
             activar_simulacro_fenomeno_natural(tf)
+            SIMULACION_ZONA_ACTIVA = {
+                "activa": True,
+                "id": uuid.uuid4().hex[:10],
+                "tipo": tf,
+                "zona_objetivo": zona_obj,
+                "toda_arequipa": toda_aqp,
+                "lat": lat_s,
+                "lng": lng_s,
+                "radio_km": radio_km,
+                "magnitud": 5.6 if tf == "sismo" else 0.0,
+                "epicentro": f"{zona_obj}, Arequipa (Simulacro COE)",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            _publicar_simulacion_firebase(SIMULACION_ZONA_ACTIVA)
             _invalidar_cache_fenomenos()
-            lat_s = self._safe_float(body.get("latitud"), -16.3425) or -16.3425
-            lng_s = self._safe_float(body.get("longitud"), -71.5467) or -71.5467
-            rep = obtener_fenomenos_en_vivo_sync(lat_s, lng_s, usar_cache=False)
-            _registrar_auditoria("SIMULACRO_FENOMENO", ip, f"Tipo: {tf}", "INFO")
+            rep = obtener_fenomenos_en_vivo_sync(lat_s, lng_s, usar_cache=False, modo_coe=True)
+            _registrar_auditoria("SIMULACRO_FENOMENO", ip, f"Tipo: {tf} | Zona: {zona_obj} ({radio_km} km)", "INFO")
             return self._send_json(rep)
 
         if path == "/api/v1/alertas/igp/simular-sismo":
             if not self._requerir_admin_coe("POST /igp/simular-sismo"):
                 return
+            mag_s = self._safe_float(body.get("magnitud"), 5.4) or 5.4
+            epi_s = _limpiar_texto(body.get("epicentro"), 120, "18 km SO de Cayma, Arequipa")
+            zona_obj = _limpiar_texto(body.get("zona_objetivo"), 80, "Toda Arequipa")
+            lat_s = self._safe_float(body.get("latitud"), -16.3425) or -16.3425
+            lng_s = self._safe_float(body.get("longitud"), -71.5467) or -71.5467
+            toda_aqp = bool(body.get("toda_arequipa", True))
+            radio_km = self._safe_float(body.get("radio_km"), 50.0 if toda_aqp else 8.0) or 50.0
             ev = activar_alerta_sismica_igp(
-                self._safe_float(body.get("magnitud"), 5.4) or 5.4,
-                _limpiar_texto(body.get("epicentro"), 120, "18 km SO de Cayma, Arequipa"),
+                mag_s,
+                epi_s,
                 self._safe_float(body.get("profundidad_km"), 24.0) or 24.0
             )
+            SIMULACION_ZONA_ACTIVA = {
+                "activa": True,
+                "id": uuid.uuid4().hex[:10],
+                "tipo": "sismo",
+                "zona_objetivo": zona_obj,
+                "toda_arequipa": toda_aqp,
+                "lat": lat_s,
+                "lng": lng_s,
+                "radio_km": radio_km,
+                "magnitud": mag_s,
+                "epicentro": epi_s,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            _publicar_simulacion_firebase(SIMULACION_ZONA_ACTIVA)
             _invalidar_cache_fenomenos()
-            _registrar_auditoria("SIMULACRO_SISMO", ip, f"M{ev.get('magnitud')} {ev.get('epicentro')}", "INFO")
+            _registrar_auditoria("SIMULACRO_SISMO", ip, f"M{ev.get('magnitud')} {ev.get('epicentro')} ({zona_obj})", "INFO")
             return self._send_json(ev)
 
         if path == "/api/v1/alertas/igp/desactivar-sismo":
             if not self._requerir_admin_coe("POST /igp/desactivar-sismo"):
                 return
             desactivar_alerta_sismica_igp()
+            SIMULACION_ZONA_ACTIVA = None
+            _publicar_simulacion_firebase(None)
             _invalidar_cache_fenomenos()
             return self._send_json({"status": "monitoreo_normal"})
 

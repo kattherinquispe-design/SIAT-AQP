@@ -1371,7 +1371,7 @@
   // Endpoint base compatible tanto en navegador web como dentro del APK Android (file:///android_asset/)
   const ES_APK_STANDALONE = (window.location.protocol === 'file:');
   const API_BASE_URL = ES_APK_STANDALONE
-    ? (localStorage.getItem('siat_aqp_backend_url') || '')
+    ? (localStorage.getItem('siat_aqp_backend_url') || 'https://siat-aqp.149-34-50-150.sslip.io')
     : '';
   // Configuracion publica del SDK cliente Firebase (proyecto siat-aqp, protegida por Firestore Rules v2)
   const FIREBASE_CONFIG_SIAT_AQP = {
@@ -1599,7 +1599,7 @@
       inicializarMapaGoogleMaps();
       iniciarGpsTiempoReal();
       consultarFenomenosYSismosRealesEnUbicacion();
-      setInterval(consultarFenomenosYSismosRealesEnUbicacion, 30000);
+      setInterval(consultarFenomenosYSismosRealesEnUbicacion, 10000);
     }, 150);
   }
 
@@ -1701,6 +1701,7 @@
   function fusionarAgenciasReclamadas(nuevasLista) {
     nuevasLista.forEach(item => {
       if (!item.lat || !item.lng || !item.nombre) return;
+      if (item.tipo_doc === 'simulacion_broadcast' || item.categoria === 'simulacion_broadcast') return;
       const cat = item.categoria || (item.tipo === 'comisaria' ? 'policia' : (item.tipo === 'bomberos' ? 'bomberos' : 'hospital'));
       if (cat === 'zona_segura') return;
       const ico = cat === 'policia' ? '🚓' : (cat === 'bomberos' ? '🚒' : '🏥');
@@ -2736,6 +2737,28 @@
         await auth.signInAnonymously().catch(() => {});
       }
       firebaseDbApp = firebase.firestore();
+      // Escucha en TIEMPO REAL (< 1s) las simulaciones emitidas desde el Panel Web COE (funciona en Web y en todos los APK instalados)
+      try {
+        let _ultimoSimIdFs = null;
+        firebaseDbApp.collection('directorio_emergencia').doc('__simulacion_activa__').onSnapshot(snap => {
+          const sim = snap && snap.exists ? snap.data() : null;
+          const sig = sim && sim.activa ? `${sim.id || ''}:${sim.tipo || ''}:${sim.zona_objetivo || ''}` : 'INACTIVA';
+          if (sig === _ultimoSimIdFs) return;
+          _ultimoSimIdFs = sig;
+          if (!sim || !sim.activa) {
+            ultimaAlertaFenomenoClave = '';
+            alertaRespondidaClave = '';
+            if (typeof cancelarTemporizadorSegundoAudio === 'function') cancelarTemporizadorSegundoAudio();
+            esperandoConfirmacionVoz = false;
+            try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+          } else {
+            // Nueva simulacion emitida por el COE: permitir disparo inmediato en la App
+            ultimaAlertaFenomenoClave = '';
+            alertaRespondidaClave = '';
+          }
+          consultarFenomenosYSismosRealesEnUbicacion(true);
+        }, () => {});
+      } catch (_) {}
       // Cargar colecciones separadas reales desde Firebase Firestore siat-aqp: hospitales, bomberos, serenazgo y comisarias
       try {
         const colecciones = [

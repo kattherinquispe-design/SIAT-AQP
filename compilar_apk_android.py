@@ -80,8 +80,8 @@ def main():
         """<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.cayma.alertasos"
-    android:versionCode="5"
-    android:versionName="3.0-FIREBASE-REALTIME">
+    android:versionCode="6"
+    android:versionName="3.1-VPS-REALTIME">
 
     <uses-sdk
         android:minSdkVersion="21"

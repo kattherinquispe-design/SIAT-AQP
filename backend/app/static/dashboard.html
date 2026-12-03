@@ -1421,7 +1421,47 @@
       </div>
 
       <div class="coe-panel-surface">
-        <h3 style="font-size:0.98rem; font-weight:800; margin-bottom:12px; color:#F8FAFC;">⚡ Simular Detección de Impacto Fuerte en Arequipa (Sincronizado con App Android)</h3>
+        <h3 style="font-size:0.98rem; font-weight:800; margin-bottom:10px; color:#F8FAFC;">⚡ Simular Detección de Impacto Fuerte en Arequipa (Sincronizado en Vivo con Todas las Apps)</h3>
+
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; margin-bottom:12px; padding:12px; border-radius:12px; background:rgba(15,23,42,0.72); border:1px solid rgba(229,196,103,0.32);">
+          <div>
+            <label for="sim-zona-select" style="display:block; font-size:0.76rem; font-weight:800; color:#E5C467; margin-bottom:5px;">📍 DÓNDE EMITIR LA SIMULACIÓN:</label>
+            <select id="sim-zona-select" style="width:100%; padding:9px 10px; border-radius:9px; background:#0F172A; color:#F8FAFC; border:1px solid #334155; font-size:0.84rem; font-weight:700;">
+              <option value="Toda Arequipa|-16.3989|-71.5350|1">🌍 Toda Arequipa (Todas las Apps conectadas)</option>
+              <option value="Cayma|-16.3485|-71.5458|0">📍 Cayma</option>
+              <option value="Paucarpata|-16.4240|-71.5060|0">📍 Paucarpata</option>
+              <option value="Cercado de Arequipa|-16.3989|-71.5350|0">📍 Cercado de Arequipa</option>
+              <option value="Alto Selva Alegre|-16.3789|-71.5228|0">📍 Alto Selva Alegre</option>
+              <option value="Cerro Colorado|-16.3720|-71.5650|0">📍 Cerro Colorado</option>
+              <option value="Yanahuara|-16.3910|-71.5420|0">📍 Yanahuara</option>
+              <option value="Mariano Melgar|-16.4018|-71.5065|0">📍 Mariano Melgar</option>
+              <option value="Miraflores|-16.3895|-71.5162|0">📍 Miraflores</option>
+              <option value="José Luis Bustamante y Rivero|-16.4255|-71.5268|0">📍 José Luis Bustamante y Rivero</option>
+              <option value="Jacobo Hunter|-16.4426|-71.5582|0">📍 Jacobo Hunter</option>
+              <option value="Socabaya|-16.4485|-71.5312|0">📍 Socabaya</option>
+              <option value="Sachaca|-16.4258|-71.5684|0">📍 Sachaca</option>
+              <option value="Tiabaya|-16.4495|-71.5912|0">📍 Tiabaya</option>
+              <option value="Characato|-16.4682|-71.4838|0">📍 Characato</option>
+              <option value="Sabandía|-16.4535|-71.4970|0">📍 Sabandía</option>
+              <option value="Uchumayo|-16.4200|-71.6680|0">📍 Uchumayo</option>
+              <option value="Chiguata|-16.4040|-71.4020|0">📍 Chiguata</option>
+              <option value="Yura|-16.2528|-71.6815|0">📍 Yura</option>
+            </select>
+          </div>
+          <div>
+            <label for="sim-radio-select" style="display:block; font-size:0.76rem; font-weight:800; color:#7DD3FC; margin-bottom:5px;">📡 RADIO DE IMPACTO:</label>
+            <select id="sim-radio-select" style="width:100%; padding:9px 10px; border-radius:9px; background:#0F172A; color:#F8FAFC; border:1px solid #334155; font-size:0.84rem; font-weight:700;">
+              <option value="auto">Automático (Toda Arequipa = 50 km · Distrito = 6 km)</option>
+              <option value="2.5">Sector cercano (2.5 km)</option>
+              <option value="6">Distrito completo (6 km)</option>
+              <option value="15">Zona ampliada (15 km)</option>
+              <option value="50">Toda Arequipa Metropolitana (50 km)</option>
+              <option value="120">Regional Arequipa (120 km)</option>
+            </select>
+          </div>
+        </div>
+        <div id="sim-broadcast-status" style="display:none; margin-bottom:12px; padding:9px 12px; border-radius:10px; background:rgba(220,38,38,0.16); border:1px solid rgba(248,113,113,0.5); color:#FECACA; font-size:0.8rem; font-weight:700;"></div>
+
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:11px;">
           <button class="btn-action" style="background:linear-gradient(135deg,#EF4444 0%,#B91C1C 100%); color:#FFF;" onclick="dispararFenomenoNatural('sismo')">🌋 Sismo Fuerte M5.6 (0.44 G)</button>
           <button class="btn-action" style="background:linear-gradient(135deg,#0EA5E9 0%,#0369A1 100%); color:#FFF;" onclick="dispararFenomenoNatural('lluvia_huaico')">🌧️ Lluvia Intensa + Huaico Torrentera</button>
@@ -1863,8 +1903,8 @@
     if (coeFenomenosEnCurso && !forzar) return;
     coeFenomenosEnCurso = true;
     try {
-      // Monitoreo regional de Arequipa (NUNCA usa GPS personal del navegador)
-      const resp = await fetch(`/api/v1/alertas/fenomenos-naturales?lat=${CAYMA_CENTER[0]}&lng=${CAYMA_CENTER[1]}`);
+      // Monitoreo regional de Arequipa (NUNCA usa GPS personal del navegador; modo_coe=1 siempre muestra simulaciones activas)
+      const resp = await fetch(`/api/v1/alertas/fenomenos-naturales?lat=${CAYMA_CENTER[0]}&lng=${CAYMA_CENTER[1]}&modo_coe=1`);
       if (!resp.ok) return;
       const data = await resp.json();
       fenomenosRealesLayer.clearLayers();
@@ -2310,17 +2350,45 @@
     await Promise.all([cargarDatosCOE(true), consultarFenomenosRealesCOE(true)]);
   }
 
+  function obtenerZonaSimulacionSeleccionada() {
+    const sel = document.getElementById('sim-zona-select');
+    const radSel = document.getElementById('sim-radio-select');
+    const val = (sel && sel.value) ? sel.value : 'Toda Arequipa|-16.3989|-71.5350|1';
+    const [zona, latStr, lngStr, todaStr] = val.split('|');
+    const toda = todaStr === '1';
+    const radVal = (radSel && radSel.value && radSel.value !== 'auto')
+      ? Number(radSel.value)
+      : (toda ? 50 : 6);
+    return {
+      zona_objetivo: zona || 'Toda Arequipa',
+      latitud: Number(latStr) || CAYMA_CENTER[0],
+      longitud: Number(lngStr) || CAYMA_CENTER[1],
+      toda_arequipa: toda,
+      radio_km: radVal
+    };
+  }
+
   async function dispararFenomenoNatural(tipo) {
+    const cfgZona = obtenerZonaSimulacionSeleccionada();
     const resp = await fetch('/api/v1/alertas/fenomenos-naturales/simular', {
       method: 'POST',
       headers: coeAuthHeaders(),
-      body: JSON.stringify({ tipo_fenomeno: tipo, latitud: CAYMA_CENTER[0], longitud: CAYMA_CENTER[1] })
+      body: JSON.stringify({ tipo_fenomeno: tipo, ...cfgZona })
     });
     if (resp.status === 401 || resp.status === 403) {
       mostrarLoginGate();
       return;
     }
     const rep = await resp.json();
+    // Mostrar confirmacion en vivo de la zona emitida hacia todas las Apps
+    const stBox = document.getElementById('sim-broadcast-status');
+    if (stBox) {
+      stBox.style.display = 'block';
+      stBox.innerHTML = `📡 <b>SIMULACIÓN EMITIDA EN VIVO:</b> ${escapeHtml(tipo.toUpperCase())} en <b>${escapeHtml(cfgZona.zona_objetivo)}</b> (radio ${cfgZona.radio_km} km) — Sincronizada por Firebase con todas las Apps conectadas.`;
+    }
+    if (map && typeof map.setView === 'function') {
+      try { map.setView([cfgZona.latitud, cfgZona.longitud], cfgZona.toda_arequipa ? 12 : 14); } catch (_) {}
+    }
     // Actualizar inmediatamente los badges de cabecera desde la respuesta del simulacro
     document.getElementById('w-torrentera').textContent = rep.riesgo_torrentera || 'BAJO';
     const volcanRep = rep.actividad_volcanica || {};
@@ -2349,6 +2417,8 @@
       mostrarLoginGate();
       return;
     }
+    const stBox = document.getElementById('sim-broadcast-status');
+    if (stBox) stBox.style.display = 'none';
     document.getElementById('w-torrentera').textContent = 'BAJO';
     document.getElementById('w-volcan').textContent = 'ESTABLE';
     const box = document.getElementById('fenomenos-alert-box');
