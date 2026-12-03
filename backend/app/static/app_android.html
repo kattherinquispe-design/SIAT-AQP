@@ -1201,8 +1201,18 @@
               </div>
             </div>
 
+            <!-- EVALUACION INTERNA DE RIESGO CON IA OLLAMA (SIN CHAT — FLUJO PRINCIPAL) -->
+            <div id="ia-ollama-risk-box" style="background:#EEF2FF; border:1px solid #C7D2FE; border-radius:12px; padding:9px 10px; font-size:0.72rem; color:#1E1B4B; display:flex; flex-direction:column; gap:4px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                <strong style="font-size:0.73rem;">🧠 Evaluación Interna IA (Ollama)</strong>
+                <span id="ia-ollama-status-pill" style="font-size:0.64rem; font-weight:800; padding:2px 7px; border-radius:999px; background:#E0E7FF; color:#3730A3;">⏳ Analizando...</span>
+              </div>
+              <div id="ia-ollama-diag-txt" style="line-height:1.35; color:#312E81;">Evaluando sismos, lluvias y calidad de aire en tu ubicación...</div>
+              <div id="ia-ollama-action-txt" style="font-size:0.69rem; font-weight:700; color:#4338CA;"></div>
+            </div>
+
             <div id="voice-assistant-speech" class="voice-speech-box">
-              📡 <b>Monitoreo continuo:</b> Tu ubicación GPS en tiempo real se compara con USGS (sismos), Open-Meteo (lluvias, tormentas, vientos), CAMS (calidad de aire/ceniza), GloFAS (inundaciones) y NASA EONET.
+              📡 <b>Monitoreo continuo:</b> Tu ubicación GPS en tiempo real se compara con IGP Perú, USGS, EMSC (sismos), Open-Meteo (lluvias 6h, viento), CAMS (aire/ceniza), GloFAS (ríos) y GDACS ONU.
             </div>
           </div>
         </div>
@@ -1372,8 +1382,23 @@
     messagingSenderId: "993459602056",
     appId: "1:993459602056:web:193bc31ceae8c4e6f1d53d"
   };
-  // API de TomTom Maps / Search / Routing (via backend .env TOMTOM_API_KEY o clave local)
-  const TOMTOM_API_KEY = localStorage.getItem('tomtom_api_key_aqp') || 'dbNipKdkOL0N0O3rYD9dFX5NTCVB9FrV';
+  // API Key de TomTom protegida en backend/.env (nunca hardcodeada en el codigo fuente)
+  let TOMTOM_API_KEY = localStorage.getItem('tomtom_api_key_aqp') || '';
+
+  async function cargarConfigTomTomSeguraApp() {
+    if (ES_APK_STANDALONE && !API_BASE_URL) return;
+    try {
+      const r = await fetch(`${API_BASE_URL}/api/v1/alertas/tomtom/estado`);
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d && d.configured && d.api_key) {
+        TOMTOM_API_KEY = d.api_key;
+        if (mapAndroid && proveedorMapaActual === 'tomtom') {
+          aplicarProveedorTilesMapa('tomtom');
+        }
+      }
+    } catch (_) {}
+  }
 
   // ============================================================================
   // 1. CATALOGO COMPLETO Y REAL DE HOSPITALES, COMISARIAS PNP Y BOMBEROS DE AREQUIPA
@@ -3083,6 +3108,48 @@
     } catch (_) {}
   }
 
+  let evaluandoIaOllama = false;
+  async function evaluarRiesgoInternoOllama() {
+    if (evaluandoIaOllama || (ES_APK_STANDALONE && !API_BASE_URL)) return;
+    const pill = document.getElementById('ia-ollama-status-pill');
+    const diagEl = document.getElementById('ia-ollama-diag-txt');
+    const actEl = document.getElementById('ia-ollama-action-txt');
+    evaluandoIaOllama = true;
+    if (pill) { pill.textContent = '⏳ Analizando...'; pill.style.background = '#E0E7FF'; pill.style.color = '#3730A3'; }
+    try {
+      const resp = await fetch(`${API_BASE_URL}/api/v1/alertas/ia/evaluar-riesgo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          latitud: perfilActual.latitud,
+          longitud: perfilActual.longitud,
+          distrito: perfilActual.distrito || 'Arequipa',
+          persona_vulnerable_hogar: perfilActual.personaVulnerable || 'Ninguna'
+        })
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const ia = await resp.json();
+      if (pill) {
+        if (ia.inferencia_real) {
+          pill.textContent = `✅ Ollama ${ia.modelo} · ${ia.latencia_ms}ms`;
+          pill.style.background = '#DCFCE7';
+          pill.style.color = '#166534';
+        } else {
+          pill.textContent = `⚙️ Respaldo (Ollama listo para VPS)`;
+          pill.style.background = '#FEF3C7';
+          pill.style.color = '#92400E';
+        }
+      }
+      if (diagEl) diagEl.textContent = ia.diagnostico_corto || 'Monitoreo activo en tu ubicación.';
+      if (actEl) actEl.textContent = ia.accion_inmediata ? `🛡️ Acción: ${ia.accion_inmediata}` : '';
+    } catch (_) {
+      if (pill) { pill.textContent = '⚠️ IA sin conexión'; pill.style.background = '#FEE2E2'; pill.style.color = '#991B1B'; }
+      if (diagEl) diagEl.textContent = 'No se pudo contactar al motor Ollama; el monitoreo de sensores continúa activo.';
+    } finally {
+      evaluandoIaOllama = false;
+    }
+  }
+
   async function consultarFenomenosYSismosRealesEnUbicacion(forzar = false) {
     if (consultandoFenomenosEnCurso && !forzar) return;
     consultandoFenomenosEnCurso = true;
@@ -3095,6 +3162,7 @@
         if (resp.ok) {
           const data = await resp.json();
           renderizarFenomenosYAlertasEnMapa(data);
+          evaluarRiesgoInternoOllama();
           return;
         }
       }
@@ -3568,6 +3636,7 @@
 
   // Iniciar automaticamente en Modo Invitado (o cuenta guardada) y conectar Firebase siat-aqp
   window.addEventListener('DOMContentLoaded', () => {
+    cargarConfigTomTomSeguraApp();
     inicializarAppEnModoInvitadoORegistrado();
     iniciarFirebaseTiempoRealApp();
   });

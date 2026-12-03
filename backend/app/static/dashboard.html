@@ -1408,6 +1408,18 @@
         </div>
       </div>
 
+      <div id="coe-ollama-ia-box" class="coe-panel-surface" style="border-color:rgba(99, 102, 241, 0.45); display:flex; flex-direction:column; gap:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <b style="color:#A5B4FC; font-size:0.9rem;">🧠 Motor Interno de IA — Ollama (Triaje y Diagnóstico en Vivo, sin Chat)</b>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span id="coe-ollama-badge" style="font-size:0.72rem; font-weight:800; padding:3px 9px; border-radius:999px; background:rgba(99,102,241,0.2); color:#C7D2FE;">⏳ Evaluando...</span>
+            <button class="pill-dark-btn" style="padding:5px 10px; font-size:0.72rem;" onclick="evaluarRiesgoOllamaCOE()">🔄 Re-evaluar IA</button>
+          </div>
+        </div>
+        <div id="coe-ollama-diag" style="color:#F8FAFC; font-size:0.82rem; font-weight:600;">Consultando evaluación táctica sobre datos reales de Arequipa...</div>
+        <div id="coe-ollama-meta" style="color:var(--text-muted); font-size:0.75rem;">Modelo VPS optimizado: qwen2.5:0.5b (~450 MB RAM)</div>
+      </div>
+
       <div class="coe-panel-surface">
         <h3 style="font-size:0.98rem; font-weight:800; margin-bottom:12px; color:#F8FAFC;">⚡ Simular Detección de Impacto Fuerte en Arequipa (Sincronizado con App Android)</h3>
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:11px;">
@@ -1687,7 +1699,8 @@
   // =========================================================================
   // 3. MAPA EN VIVO (SOLO MUESTRA DISPOSITIVOS CUANDO ENVIAN SEÑAL / IMPACTO)
   // =========================================================================
-  const TOMTOM_API_KEY = localStorage.getItem('tomtom_api_key_aqp') || 'dbNipKdkOL0N0O3rYD9dFX5NTCVB9FrV';
+  // API Key de TomTom protegida en backend/.env (nunca expuesta literalmente en codigo fuente)
+  let TOMTOM_API_KEY = localStorage.getItem('tomtom_api_key_aqp') || '';
   const CAYMA_CENTER = [-16.3485, -71.5458];
   const mapEl = document.getElementById('map');
   const map = L.map('map', { zoomControl: false }).setView(CAYMA_CENTER, 15);
@@ -1715,8 +1728,10 @@
   const capaGoogleFallback = L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&hl=es', {
     attribution: '&copy; COE Cayma | Google Maps Tactical', maxZoom: 20
   });
-  const capaOscuraTactica = L.tileLayer(
-    `https://api.tomtom.com/map/1/tile/basic/night/{z}/{x}/{y}.png?key=${TOMTOM_API_KEY}&language=es-ES`,
+  let capaOscuraTactica = L.tileLayer(
+    TOMTOM_API_KEY
+      ? `https://api.tomtom.com/map/1/tile/basic/night/{z}/{x}/{y}.png?key=${TOMTOM_API_KEY}&language=es-ES`
+      : 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&hl=es',
     { attribution: '&copy; COE Cayma | TomTom Maps API', maxZoom: 20 }
   );
   capaOscuraTactica.on('tileerror', () => {
@@ -1727,10 +1742,39 @@
       capaBaseActual.addTo(map);
     }
   });
-  const capaTomTomDia = L.tileLayer(
-    `https://api.tomtom.com/map/1/tile/basic/main/{z}/{x}/{y}.png?key=${TOMTOM_API_KEY}&language=es-ES`,
+  let capaTomTomDia = L.tileLayer(
+    TOMTOM_API_KEY
+      ? `https://api.tomtom.com/map/1/tile/basic/main/{z}/{x}/{y}.png?key=${TOMTOM_API_KEY}&language=es-ES`
+      : 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&hl=es',
     { attribution: '&copy; COE Cayma | TomTom Maps API', maxZoom: 20 }
   );
+
+  async function cargarConfigTomTomSeguraCOE() {
+    try {
+      const r = await fetch('/api/v1/alertas/tomtom/estado');
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d && d.configured && d.api_key) {
+        TOMTOM_API_KEY = d.api_key;
+        const estabaOscura = (capaBaseActual === capaOscuraTactica || capaBaseActual === capaGoogleFallback);
+        const estabaDia = (capaBaseActual === capaTomTomDia);
+        if (estabaOscura || estabaDia) {
+          map.removeLayer(capaBaseActual);
+          mapEl.classList.remove('dark-tactical-tiles');
+        }
+        capaOscuraTactica = L.tileLayer(
+          `https://api.tomtom.com/map/1/tile/basic/night/{z}/{x}/{y}.png?key=${TOMTOM_API_KEY}&language=es-ES`,
+          { attribution: '&copy; COE Cayma | TomTom Maps API', maxZoom: 20 }
+        );
+        capaTomTomDia = L.tileLayer(
+          `https://api.tomtom.com/map/1/tile/basic/main/{z}/{x}/{y}.png?key=${TOMTOM_API_KEY}&language=es-ES`,
+          { attribution: '&copy; COE Cayma | TomTom Maps API', maxZoom: 20 }
+        );
+        if (estabaOscura) { capaBaseActual = capaOscuraTactica; capaBaseActual.addTo(map); }
+        else if (estabaDia) { capaBaseActual = capaTomTomDia; capaBaseActual.addTo(map); }
+      }
+    } catch (_) {}
+  }
   const capaTopografica = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
     attribution: '&copy; OpenTopoMap', maxZoom: 17
   });
@@ -2111,6 +2155,13 @@
           <div style="font-size:0.9rem; font-weight:600; color:#FFFFFF;">
             ${escapeHtml(a.descripcion || 'Señal de impacto sísmico enviada desde la App Android')}
           </div>
+
+          ${a.ia_resumen_tactico ? `
+            <div style="background:rgba(99,102,241,0.12); border:1px solid rgba(129,140,248,0.35); border-radius:9px; padding:7px 10px; font-size:0.75rem; color:#E0E7FF;">
+              <b style="color:#A5B4FC;">🧠 ${escapeHtml(a.ia_motor || 'IA Ollama')}:</b> ${escapeHtml(a.ia_resumen_tactico)}
+              ${a.ia_unidad_recomendada ? ` · <b style="color:#FDE68A;">Unidad sugerida:</b> ${escapeHtml(a.ia_unidad_recomendada)}` : ''}
+            </div>
+          ` : ''}
 
           <div class="case-meta-grid">
             <div>📍 <b>Ubicación GPS:</b> ${Number(a.lat).toFixed(5)}, ${Number(a.lng).toFixed(5)}</div>
@@ -2494,10 +2545,43 @@
     }
   }
 
+  async function evaluarRiesgoOllamaCOE() {
+    const badge = document.getElementById('coe-ollama-badge');
+    const diag = document.getElementById('coe-ollama-diag');
+    const meta = document.getElementById('coe-ollama-meta');
+    if (badge) { badge.textContent = '⏳ Evaluando con Ollama...'; badge.style.background = 'rgba(99,102,241,0.22)'; badge.style.color = '#C7D2FE'; }
+    try {
+      const resp = await fetch('/api/v1/alertas/ia/evaluar-riesgo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ latitud: CAYMA_CENTER[0], longitud: CAYMA_CENTER[1], distrito: 'Cayma, Arequipa' })
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const ia = await resp.json();
+      if (badge) {
+        if (ia.inferencia_real) {
+          badge.textContent = `✅ Ollama ACTIVO (${ia.modelo} · ${ia.latencia_ms} ms)`;
+          badge.style.background = 'rgba(16,185,129,0.22)';
+          badge.style.color = '#6EE7B7';
+        } else {
+          badge.textContent = `⚙️ Respaldo activo (Ollama listo para VPS)`;
+          badge.style.background = 'rgba(245,158,11,0.22)';
+          badge.style.color = '#FCD34D';
+        }
+      }
+      if (diag) diag.textContent = `${ia.diagnostico_corto || ''} — 🛡️ ${ia.accion_inmediata || ''}`;
+      if (meta) meta.textContent = `Motor: ${ia.motor_ia} · Nivel IA: ${ia.nivel_riesgo} · Unidad sugerida: ${ia.unidad_recomendada || 'NINGUNA'}`;
+    } catch (_) {
+      if (badge) { badge.textContent = '⚠️ Error de conexión IA'; badge.style.background = 'rgba(239,68,68,0.22)'; badge.style.color = '#FCA5A5'; }
+    }
+  }
+
   verificarSesionAdminGuardada();
+  cargarConfigTomTomSeguraCOE();
   cargarRadarLluviaCOE();
   cargarDatosCOE();
   consultarFenomenosRealesCOE();
+  evaluarRiesgoOllamaCOE();
   cargarHospitalesTiempoReal();
   setInterval(cargarDatosCOE, 4000);
   setInterval(consultarFenomenosRealesCOE, 30000);
