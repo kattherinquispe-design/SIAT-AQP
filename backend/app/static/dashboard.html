@@ -1263,6 +1263,7 @@
         <span class="pill-green">Torrenteras: <b id="w-torrentera">BAJO</b></span>
         <span class="pill-green">Misti: <b id="w-volcan">ESTABLE</b></span>
         <button class="pill-gold-btn" onclick="activarSimulacroIGP()">⚡ Alerta IGP M5.4</button>
+        <button class="pill-dark-btn" style="border-color:#EF4444; color:#FCA5A5;" onclick="restaurarMonitoreoFenomenos()">⏹️ Detener Simulación</button>
         <button class="pill-dark-btn" id="btn-admin-session" onclick="mostrarLoginGate()">👤 Operador COE (Cerrar sesión)</button>
       </div>
     </header>
@@ -2436,7 +2437,7 @@
     const stBox = document.getElementById('sim-broadcast-status');
     if (stBox) {
       stBox.style.display = 'block';
-      stBox.innerHTML = `📡 <b>SIMULACIÓN EMITIDA EN VIVO:</b> ${escapeHtml(tipo.toUpperCase())} en <b>${escapeHtml(cfgZona.zona_objetivo)}</b> (radio ${cfgZona.radio_km} km) — Sincronizada por Firebase con todas las Apps conectadas. <button type="button" onclick="verSimulacionEnMapaCOE()" style="margin-left:8px; padding:4px 10px; border-radius:7px; border:1px solid #FDE68A; background:#E5C467; color:#0F172A; font-weight:800; cursor:pointer;">🗺️ Ver en Mapa en Vivo</button>`;
+      stBox.innerHTML = `📡 <b>SIMULACIÓN EMITIDA EN VIVO:</b> ${escapeHtml(tipo.toUpperCase())} en <b>${escapeHtml(cfgZona.zona_objetivo)}</b> (radio ${cfgZona.radio_km} km) — Sincronizada por Firebase con todas las Apps conectadas. <button type="button" onclick="verSimulacionEnMapaCOE()" style="margin-left:8px; padding:4px 10px; border-radius:7px; border:1px solid #FDE68A; background:#E5C467; color:#0F172A; font-weight:800; cursor:pointer;">🗺️ Ver en Mapa en Vivo</button> <button type="button" onclick="restaurarMonitoreoFenomenos()" style="margin-left:6px; padding:4px 10px; border-radius:7px; border:1px solid #FCA5A5; background:#DC2626; color:#FFFFFF; font-weight:800; cursor:pointer;">⏹️ Detener Simulación</button>`;
     }
     if (map && typeof map.setView === 'function') {
       try { map.setView([cfgZona.latitud, cfgZona.longitud], cfgZona.toda_arequipa ? 12 : 14); } catch (_) {}
