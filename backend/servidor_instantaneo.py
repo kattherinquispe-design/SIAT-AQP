@@ -27,9 +27,11 @@ if "httpx" not in sys.modules:
 sys.path.insert(0, str(BASE_DIR))
 
 from app.services.firebase_rest_client import FirebaseRestClient, cargar_variables_env
+from app.services.ollama_ai_engine import OllamaInternalAIEngine
 
 ENV_CONFIG = cargar_variables_env(BASE_DIR)
 FIREBASE_CLIENT = FirebaseRestClient(BASE_DIR)
+OLLAMA_ENGINE = OllamaInternalAIEngine(BASE_DIR)
 SESSION_SECRET = (ENV_CONFIG.get("SIAT_SESSION_SECRET") or secrets.token_hex(32)).encode("utf-8")
 ADMIN_DEFAULT_EMAIL = (ENV_CONFIG.get("FIREBASE_ADMIN_EMAIL") or "admin@coecayma.gob.pe").strip().lower()
 ADMIN_DEFAULT_PASSWORD = (ENV_CONFIG.get("FIREBASE_ADMIN_PASSWORD") or "Cayma2026!").strip()
@@ -1913,9 +1915,11 @@ class AlertaCoeHandler(BaseHTTPRequestHandler):
                 self.wfile.write(raw)
                 return
         if path == "/api/v1/alertas/health":
+            st_ia = OLLAMA_ENGINE.estado_ollama()
             return self._send_json({
                 "status": "online",
-                "ia_modelo_cargado": True,
+                "ia_modelo_cargado": bool(st_ia.get("online")),
+                "ollama_ia": st_ia,
                 "firebase_conectado": FIREBASE_CLIENT.connected,
                 "firebase_project_id": FIREBASE_CLIENT.project_id if FIREBASE_CLIENT.configured else None,
                 "directorio_en_firebase": len(DIRECTORIO_FIREBASE_CACHE),
@@ -1932,6 +1936,8 @@ class AlertaCoeHandler(BaseHTTPRequestHandler):
                     "cabeceras_http_seguras": True,
                 }
             })
+        if path == "/api/v1/alertas/ia/estado":
+            return self._send_json(OLLAMA_ENGINE.estado_ollama(forzar=True))
         if path == "/api/v1/alertas/firebase/config":
             return self._send_json({
                 "configured": FIREBASE_CLIENT.configured,
@@ -1958,8 +1964,10 @@ class AlertaCoeHandler(BaseHTTPRequestHandler):
                 "ultimos_eventos_auditoria": AUDITORIA_SEGURIDAD[:25]
             })
         if path == "/api/v1/alertas/tomtom/estado":
+            tk = _cargar_tomtom_api_key()
             return self._send_json({
-                "configured": bool(_cargar_tomtom_api_key()),
+                "configured": bool(tk),
+                "api_key": tk,
                 "provider": "TomTom Maps, Routing, Traffic & Search API"
             })
         if path == "/api/v1/alertas/tomtom/ruta":
@@ -2290,6 +2298,15 @@ class AlertaCoeHandler(BaseHTTPRequestHandler):
             )
             wa_link = f"https://wa.me/{WHATSAPP_COE_NUMBER}?text={urllib.parse.quote(wa_txt)}"
             tg_link = f"https://t.me/share/url?url={urllib.parse.quote(f'https://maps.google.com/?q={lat},{lng}')}&text={urllib.parse.quote(wa_txt)}"
+            # Triaje tactico interno con Ollama (qwen2.5:0.5b ultraliviano para VPS; sin chat)
+            triaje_ia = OLLAMA_ENGINE.triaje_emergencia_sos(
+                descripcion=desc,
+                tipo_sugerido=tipo,
+                distrito=distrito_usr,
+                zona_cercana=geo["zona_detectada"],
+                en_zona_critica=en_critica,
+                persona_vulnerable=vulnerable,
+            )
             item = {
                 "alerta_id": alerta_id,
                 "usuario_id": _limpiar_texto(body.get("usuario_id"), 80, "vecino_aqp"),
@@ -2311,7 +2328,13 @@ class AlertaCoeHandler(BaseHTTPRequestHandler):
                 "contactos_emergencia": _limpiar_texto(body.get("contactos_emergencia"), 120, ""),
                 "audio_transcripcion": _limpiar_texto(body.get("audio_transcripcion"), 400, "") if body.get("audio_transcripcion") else None,
                 "estado": "ACTIVA",
-                "confianza_ia": 0.94,
+                "confianza_ia": triaje_ia["confianza_ia"],
+                "ia_motor": triaje_ia["motor_ia"],
+                "ia_modelo": triaje_ia["modelo"],
+                "ia_latencia_ms": triaje_ia["latencia_ms"],
+                "ia_inferencia_real": triaje_ia["inferencia_real"],
+                "ia_resumen_tactico": triaje_ia["resumen_tactico"],
+                "ia_unidad_recomendada": triaje_ia["unidad_recomendada"],
                 "intensidad": 0.91,
                 "zona_cercana": geo["zona_detectada"],
                 "distancia_riesgo_m": geo["distancia_riesgo_m"],
@@ -2367,26 +2390,41 @@ class AlertaCoeHandler(BaseHTTPRequestHandler):
             _invalidar_cache_fenomenos()
             return self._send_json({"status": "monitoreo_normal"})
 
+        if path == "/api/v1/alertas/ia/evaluar-riesgo":
+            lat_ia = self._safe_float(body.get("latitud"), -16.3989)
+            lng_ia = self._safe_float(body.get("longitud"), -71.5350)
+            if not _validar_coord(lat_ia, lng_ia):
+                return self._send_json({"ok": False, "detail": "Coordenadas inválidas."}, 400)
+            dist_ia = _limpiar_texto(body.get("distrito"), 80, "Arequipa")
+            vuln_ia = _limpiar_texto(body.get("persona_vulnerable_hogar"), 80, "Ninguna")
+            fen_live = obtener_fenomenos_en_vivo_sync(lat_ia, lng_ia)
+            ev_ia = OLLAMA_ENGINE.evaluar_riesgo_fenomenos(fen_live, distrito=dist_ia, persona_vulnerable=vuln_ia)
+            return self._send_json({"ok": True, "distrito": dist_ia, **ev_ia})
+
         if path == "/api/v1/alertas/transcribir-voz":
             txt = _limpiar_texto(body.get("transcripcion_voz", ""), 500)
-            txt_n = _normalizar_texto(txt)
-            if any(k in txt_n for k in ("incendio", "fuego", "humo", "quema")):
-                tipo_det = "incendio"
-            elif any(k in txt_n for k in ("sismo", "temblor", "terremoto", "sacud")):
-                tipo_det = "sismo"
-            elif any(k in txt_n for k in ("herido", "sangre", "ambulancia", "desmay", "medico", "infarto")):
-                tipo_det = "medica"
-            elif any(k in txt_n for k in ("huaico", "lodo", "inund", "torrentera", "lluvia", "desliz")):
-                tipo_det = "deslizamiento"
-            else:
-                tipo_det = _limpiar_texto(body.get("tipo_sugerido"), 40, "deslizamiento")
+            dist_v = _limpiar_texto(body.get("distrito"), 80, "Cayma")
+            tipo_sug = _limpiar_texto(body.get("tipo_sugerido"), 40, "deslizamiento")
+            triaje_v = OLLAMA_ENGINE.triaje_emergencia_sos(
+                descripcion=txt,
+                tipo_sugerido=tipo_sug,
+                distrito=dist_v,
+                persona_vulnerable=_limpiar_texto(body.get("persona_vulnerable_hogar"), 80, "Ninguna"),
+            )
             return self._send_json({
                 "transcripcion_voz": txt,
-                "tipo_detectado": tipo_det,
-                "confianza_ia": 0.93,
-                "indice_riesgo": 0.90,
-                "motor_ia": "IA-Clasificador-Arequipa",
-                "accion_inmediata": "Evacúe hacia zona segura y mantenga ubicación GPS activa."
+                "tipo_detectado": triaje_v["tipo_detectado"],
+                "prioridad_ia": triaje_v["prioridad_ia"],
+                "confianza_ia": triaje_v["confianza_ia"],
+                "indice_riesgo": 0.92 if triaje_v["prioridad_ia"] == "CRITICO" else 0.78,
+                "motor_ia": triaje_v["motor_ia"],
+                "modelo": triaje_v["modelo"],
+                "latencia_ms": triaje_v["latencia_ms"],
+                "inferencia_real": triaje_v["inferencia_real"],
+                "unidad_recomendada": triaje_v["unidad_recomendada"],
+                "resumen_tactico": triaje_v["resumen_tactico"],
+                "accion_inmediata": triaje_v["accion_inmediata"],
+                "error_ia": triaje_v["error_ia"],
             })
 
         if path == "/api/v1/alertas/estoy-a-salvo":
