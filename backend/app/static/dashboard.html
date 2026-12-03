@@ -1345,8 +1345,8 @@
         <div class="map-guide-card">
           <h4>GUÍA DEL MAPA (SOS Y FENÓMENOS EN VIVO)</h4>
           <div class="map-guide-grid">
-            <div><span style="color:#EF4444;">●</span> Emergencia activa (Señal SOS)</div>
-            <div><span style="color:#D9A05B;">●</span> Unidad en camino</div>
+            <div><span style="color:#EF4444;">🚩</span> Persona pidiendo ayuda (SOS)</div>
+            <div><span style="color:#F59E0B;">🏴</span> Unidad en camino</div>
             <div><span style="color:#F59E0B;">●</span> Fenómeno e impacto activo</div>
             <div><span style="color:#38BDF8;">●</span> Radar lluvia / Torrenteras</div>
           </div>
@@ -2150,8 +2150,9 @@
     actualizarAnalitica(alertasActuales);
     renderizarDispositivosConectados();
 
-    // EN EL MAPA SOLO SE MUESTRAN LOS DISPOSITIVOS QUE ENVIARON SEÑAL SOS ACTIVA (+ FENOMENOS EN SU CAPA)
+    // EN EL MAPA SOLO SE MUESTRAN LAS PERSONAS QUE EMITIERON SEÑAL DE AYUDA SOS ACTIVA (CON BANDERA PARA NO CONFUNDIR CON IMPACTOS)
     alertasActuales.forEach(a => {
+      if (a.estado === 'ARCHIVADA' || a.estado === 'ATENDIDA') return;
       const lat = parseFloat(a.lat);
       const lng = parseFloat(a.lng);
       if (isNaN(lat) || isNaN(lng)) return;
@@ -2159,16 +2160,23 @@
       const infoC = obtenerInfoComplejidad(a);
       heatPoints.push([lat, lng, 0.95]);
 
-      L.circle([lat, lng], {
-        radius: 220,
-        color: a.estado === 'EN_PROCESO' ? '#D9A05B' : '#10B981',
-        fillColor: a.estado === 'EN_PROCESO' ? '#D9A05B' : '#EF4444',
-        fillOpacity: 0.22,
-        weight: 1
-      }).addTo(markersLayer);
-
-      const iconHtml = `<div class="sos-impact-marker ${a.estado === 'EN_PROCESO' ? 'en-proceso' : ''}"></div>`;
-      const customIcon = L.divIcon({ html: iconHtml, className: '', iconSize: [28, 28], iconAnchor: [14, 14] });
+      const enCamino = a.estado === 'EN_PROCESO';
+      const flagFill = enCamino ? '#F59E0B' : '#EF4444';
+      const flagBorder = enCamino ? '#FEF3C7' : '#FECACA';
+      const nombreCorto = escapeHtml(String(a.nombre_usuario || 'SOS').split(' ')[0].slice(0, 12));
+      const iconHtml = `
+        <div style="display:flex; flex-direction:column; align-items:center; filter:drop-shadow(0 3px 6px rgba(0,0,0,0.65));">
+          <div style="background:rgba(15,23,42,0.92); color:#FFF; border:1.5px solid ${flagBorder}; font-size:10px; font-weight:800; padding:1px 6px; border-radius:999px; white-space:nowrap; margin-bottom:2px;">
+            🆘 ${nombreCorto}
+          </div>
+          <svg width="34" height="40" viewBox="0 0 34 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="6" y="3" width="3.5" height="33" rx="1.75" fill="#F8FAFC"/>
+            <path d="M9.5 4.5H31L26.5 13L31 21.5H9.5V4.5Z" fill="${flagFill}" stroke="#FFFFFF" stroke-width="1.6" stroke-linejoin="round"/>
+            <text x="12.5" y="16" fill="#FFFFFF" font-family="Arial,sans-serif" font-size="8.2" font-weight="900">${enCamino ? 'COE' : 'SOS'}</text>
+            <ellipse cx="7.75" cy="36.5" rx="5.5" ry="2.2" fill="${flagFill}" stroke="#FFFFFF" stroke-width="1.2"/>
+          </svg>
+        </div>`;
+      const customIcon = L.divIcon({ html: iconHtml, className: '', iconSize: [64, 58], iconAnchor: [23, 55], popupAnchor: [9, -52] });
 
       const mSos = L.marker([lat, lng], { icon: customIcon })
         .bindPopup(`
