@@ -1567,6 +1567,10 @@
           document.getElementById('btn-admin-session').textContent = `👤 ${operadorActualCOE.nombre_completo} (Salir)`;
           setTimeout(() => map.invalidateSize(), 150);
           iniciarFirebaseTiempoRealCOE();
+          // Validar que el token guardado siga vigente en el servidor (evita expulsiones tardias al pulsar botones)
+          fetch('/api/v1/alertas/seguridad/estado', { headers: coeAuthHeaders(), cache: 'no-store' })
+            .then(r => { if (r.status === 401 || r.status === 403) mostrarLoginGate(); })
+            .catch(() => {});
         } else {
           operadorActualCOE = null;
           localStorage.removeItem('coe_cayma_admin_session');
@@ -1732,7 +1736,12 @@
     document.getElementById('topbar-window-sub').textContent = info.sub;
 
     if (nombreVentana === 'mapa') {
-      setTimeout(() => map.invalidateSize(), 120);
+      setTimeout(() => {
+        map.invalidateSize();
+        if (ultimaSimulacionMapa) {
+          map.setView([ultimaSimulacionMapa.lat, ultimaSimulacionMapa.lng], ultimaSimulacionMapa.zoom);
+        }
+      }, 120);
     }
   }
 
@@ -1899,12 +1908,14 @@
     }
   }
 
+  let ultimaSimulacionMapa = null;
+
   async function consultarFenomenosRealesCOE(forzar = false) {
     if (coeFenomenosEnCurso && !forzar) return;
     coeFenomenosEnCurso = true;
     try {
       // Monitoreo regional de Arequipa (NUNCA usa GPS personal del navegador; modo_coe=1 siempre muestra simulaciones activas)
-      const resp = await fetch(`/api/v1/alertas/fenomenos-naturales?lat=${CAYMA_CENTER[0]}&lng=${CAYMA_CENTER[1]}&modo_coe=1`);
+      const resp = await fetch(`/api/v1/alertas/fenomenos-naturales?lat=${CAYMA_CENTER[0]}&lng=${CAYMA_CENTER[1]}&modo_coe=1&_ts=${Date.now()}`, { cache: 'no-store' });
       if (!resp.ok) return;
       const data = await resp.json();
       fenomenosRealesLayer.clearLayers();
@@ -1939,21 +1950,36 @@
       });
 
       const alertas = data.alertas_tempranas_activas || [];
+      const simActiva = (data.simulacion_activa && data.simulacion_activa.activa) ? data.simulacion_activa : null;
+      if (simActiva) {
+        ultimaSimulacionMapa = {
+          lat: Number(simActiva.lat || CAYMA_CENTER[0]),
+          lng: Number(simActiva.lng || CAYMA_CENTER[1]),
+          zoom: simActiva.toda_arequipa ? 12 : 14
+        };
+      } else {
+        ultimaSimulacionMapa = null;
+      }
       // Dibujar impacto en el mapa para fenomenos locales activos (lluvia/huaico, ceniza volcanica, tormenta, viento, helada, aire)
       alertas.forEach(al => {
         if (al.tipo === 'SISMO' || al.tipo === 'FENOMENO_EONET') return;
-        const alLat = typeof al.lat === 'number' ? al.lat : CAYMA_CENTER[0];
-        const alLng = typeof al.lng === 'number' ? al.lng : CAYMA_CENTER[1];
-        const colAl = al.color_hex || '#F59E0B';
-        const radM = Math.min(25000, Math.max(1200, (Number(al.radio_km) || 8) * 350));
+        const alLat = typeof al.lat === 'number' ? al.lat : (simActiva ? Number(simActiva.lat) : CAYMA_CENTER[0]);
+        const alLng = typeof al.lng === 'number' ? al.lng : (simActiva ? Number(simActiva.lng) : CAYMA_CENTER[1]);
+        const colAl = al.color_hex || '#EF4444';
+        const radM = Math.min(45000, Math.max(1800, (Number(al.radio_km) || 6) * 1000));
         L.circle([alLat, alLng], {
           radius: radM,
           color: colAl,
           fillColor: colAl,
-          fillOpacity: Number(al.nivel_gravedad) >= 3 ? 0.22 : 0.12,
-          weight: Number(al.nivel_gravedad) >= 3 ? 2.5 : 1.5
+          fillOpacity: Number(al.nivel_gravedad) >= 3 ? 0.28 : 0.14,
+          weight: Number(al.nivel_gravedad) >= 3 ? 3 : 1.5
         }).bindPopup(
           `<b>${iconoPorNivel(al.nivel_gravedad)} ${escapeHtml(al.tipo)} (${escapeHtml(al.severidad)})</b><br>${escapeHtml(al.titulo)}<br><small>${escapeHtml(al.accion)}</small>`
+        ).addTo(fenomenosRealesLayer);
+        L.circleMarker([alLat, alLng], {
+          radius: 10, color: '#FFFFFF', weight: 3, fillColor: colAl, fillOpacity: 0.95
+        }).bindPopup(
+          `<b>🚨 ZONA DE IMPACTO ACTIVA</b><br>${escapeHtml(al.titulo)}<br><small>${escapeHtml(al.accion)}</small>`
         ).addTo(fenomenosRealesLayer);
       });
       const nivelMax = Number(data.nivel_maximo_gravedad || 0);
@@ -2337,17 +2363,42 @@
   }
 
   async function activarSimulacroIGP() {
+    const cfgZona = obtenerZonaSimulacionSeleccionada();
     const resp = await fetch('/api/v1/alertas/igp/simular-sismo', {
       method: 'POST',
       headers: coeAuthHeaders(),
-      body: JSON.stringify({ magnitud: 5.4, epicentro: '18 km SO de Cayma, Arequipa', profundidad_km: 24.0 })
+      body: JSON.stringify({
+        magnitud: 5.6,
+        epicentro: `${cfgZona.zona_objetivo}, Arequipa (Simulacro COE)`,
+        profundidad_km: 24.0,
+        ...cfgZona
+      })
     });
     if (resp.status === 401 || resp.status === 403) {
       mostrarLoginGate();
       return;
     }
+    ultimaSimulacionMapa = { lat: cfgZona.latitud, lng: cfgZona.longitud, zoom: cfgZona.toda_arequipa ? 12 : 14 };
     abrirVentanaCOE('mapa');
     await Promise.all([cargarDatosCOE(true), consultarFenomenosRealesCOE(true)]);
+    setTimeout(() => {
+      if (map && ultimaSimulacionMapa) {
+        map.invalidateSize();
+        map.setView([ultimaSimulacionMapa.lat, ultimaSimulacionMapa.lng], ultimaSimulacionMapa.zoom);
+      }
+    }, 180);
+  }
+
+  function verSimulacionEnMapaCOE() {
+    abrirVentanaCOE('mapa');
+    setTimeout(() => {
+      if (map) {
+        map.invalidateSize();
+        if (ultimaSimulacionMapa) {
+          map.setView([ultimaSimulacionMapa.lat, ultimaSimulacionMapa.lng], ultimaSimulacionMapa.zoom);
+        }
+      }
+    }, 180);
   }
 
   function obtenerZonaSimulacionSeleccionada() {
@@ -2380,11 +2431,12 @@
       return;
     }
     const rep = await resp.json();
-    // Mostrar confirmacion en vivo de la zona emitida hacia todas las Apps
+    // Mostrar confirmacion en vivo de la zona emitida hacia todas las Apps y abrir el Mapa en vivo
+    ultimaSimulacionMapa = { lat: cfgZona.latitud, lng: cfgZona.longitud, zoom: cfgZona.toda_arequipa ? 12 : 14 };
     const stBox = document.getElementById('sim-broadcast-status');
     if (stBox) {
       stBox.style.display = 'block';
-      stBox.innerHTML = `📡 <b>SIMULACIÓN EMITIDA EN VIVO:</b> ${escapeHtml(tipo.toUpperCase())} en <b>${escapeHtml(cfgZona.zona_objetivo)}</b> (radio ${cfgZona.radio_km} km) — Sincronizada por Firebase con todas las Apps conectadas.`;
+      stBox.innerHTML = `📡 <b>SIMULACIÓN EMITIDA EN VIVO:</b> ${escapeHtml(tipo.toUpperCase())} en <b>${escapeHtml(cfgZona.zona_objetivo)}</b> (radio ${cfgZona.radio_km} km) — Sincronizada por Firebase con todas las Apps conectadas. <button type="button" onclick="verSimulacionEnMapaCOE()" style="margin-left:8px; padding:4px 10px; border-radius:7px; border:1px solid #FDE68A; background:#E5C467; color:#0F172A; font-weight:800; cursor:pointer;">🗺️ Ver en Mapa en Vivo</button>`;
     }
     if (map && typeof map.setView === 'function') {
       try { map.setView([cfgZona.latitud, cfgZona.longitud], cfgZona.toda_arequipa ? 12 : 14); } catch (_) {}

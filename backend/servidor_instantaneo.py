@@ -32,9 +32,10 @@ from app.services.ollama_ai_engine import OllamaInternalAIEngine
 ENV_CONFIG = cargar_variables_env(BASE_DIR)
 FIREBASE_CLIENT = FirebaseRestClient(BASE_DIR)
 OLLAMA_ENGINE = OllamaInternalAIEngine(BASE_DIR)
-SESSION_SECRET = (ENV_CONFIG.get("SIAT_SESSION_SECRET") or secrets.token_hex(32)).encode("utf-8")
 ADMIN_DEFAULT_EMAIL = (ENV_CONFIG.get("FIREBASE_ADMIN_EMAIL") or "admin@coecayma.gob.pe").strip().lower()
 ADMIN_DEFAULT_PASSWORD = (ENV_CONFIG.get("FIREBASE_ADMIN_PASSWORD") or "Cayma2026!").strip()
+_STABLE_SECRET_SEED = f"{ENV_CONFIG.get('FIREBASE_API_KEY', '')}|{ADMIN_DEFAULT_EMAIL}|{ADMIN_DEFAULT_PASSWORD}|siat-aqp-session-v3"
+SESSION_SECRET = (ENV_CONFIG.get("SIAT_SESSION_SECRET") or hashlib.sha256(_STABLE_SECRET_SEED.encode("utf-8")).hexdigest()).encode("utf-8")
 MAX_BODY_BYTES = 262_144  # 256 KB anti-DoS
 
 ALLOWED_ORIGINS = {
@@ -148,7 +149,7 @@ def _verificar_pwd(pwd: str, stored_hash: str) -> bool:
     return hmac.compare_digest(legacy, stored_hash)
 
 
-def _crear_token_sesion(usr: dict, ttl_seg: int = 43200) -> str:
+def _crear_token_sesion(usr: dict, ttl_seg: int = 604800) -> str:
     payload = {
         "sub": usr.get("usuario_id", ""),
         "email": usr.get("email", ""),

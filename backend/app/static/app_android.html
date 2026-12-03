@@ -3180,8 +3180,8 @@
       if (forzar && fenomenosAbortCtrl) fenomenosAbortCtrl.abort();
       fenomenosAbortCtrl = new AbortController();
       if (!ES_APK_STANDALONE || API_BASE_URL) {
-        const url = `${API_BASE_URL}/api/v1/alertas/fenomenos-naturales?lat=${perfilActual.latitud}&lng=${perfilActual.longitud}`;
-        const resp = await fetch(url, { signal: fenomenosAbortCtrl.signal });
+        const url = `${API_BASE_URL}/api/v1/alertas/fenomenos-naturales?lat=${perfilActual.latitud}&lng=${perfilActual.longitud}&_ts=${Date.now()}`;
+        const resp = await fetch(url, { signal: fenomenosAbortCtrl.signal, cache: 'no-store' });
         if (resp.ok) {
           const data = await resp.json();
           renderizarFenomenosYAlertasEnMapa(data);
@@ -3307,6 +3307,22 @@
         ).addTo(fenomenosLayer);
       });
 
+      if (data.simulacion_activa && data.simulacion_activa.activa && typeof data.simulacion_activa.lat === 'number' && typeof data.simulacion_activa.lng === 'number') {
+        const simA = data.simulacion_activa;
+        const simCol = nivelMax >= 4 ? '#DC2626' : (nivelMax === 3 ? '#EA580C' : '#F59E0B');
+        const simRadM = Math.min(45000, Math.max(1500, (Number(simA.radio_km) || 6) * 1000));
+        L.circle([simA.lat, simA.lng], {
+          radius: simRadM,
+          color: simCol,
+          fillColor: simCol,
+          fillOpacity: 0.22,
+          weight: 2.5
+        }).bindPopup(`<b>🚨 Alerta COE (${escapeHtml(simA.zona_objetivo || 'Arequipa')})</b><br>${escapeHtml((simA.tipo || '').toUpperCase())}`).addTo(fenomenosLayer);
+        L.circleMarker([simA.lat, simA.lng], {
+          radius: 9, color: '#FFFFFF', weight: 2.5, fillColor: simCol, fillOpacity: 0.95
+        }).addTo(fenomenosLayer);
+      }
+
       if (enZonaAlerta) {
         L.circle([perfilActual.latitud, perfilActual.longitud], {
           radius: nivelMax >= 3 ? 900 : 500,
@@ -3378,7 +3394,8 @@
       }
 
       // Regla estricta: SOLO emitir los 2 audios en Nivel >= 3 y NUNCA re-disparar si ya respondio o confirmo SOS
-      const claveAlerta = alertas.filter(a => Number(a.nivel_gravedad) >= 3).map(a => `${a.tipo}:${a.nivel_gravedad}`).join('|');
+      const simIdClave = (data.simulacion_activa && data.simulacion_activa.activa && data.simulacion_activa.id) ? data.simulacion_activa.id : '';
+      const claveAlerta = `${simIdClave}|` + alertas.filter(a => Number(a.nivel_gravedad) >= 3).map(a => `${a.tipo}:${a.nivel_gravedad}`).join('|');
       if (nivelMax >= 3 && claveAlerta && claveAlerta !== ultimaAlertaFenomenoClave && claveAlerta !== alertaRespondidaClave && !senalSosConfirmada && !esperandoConfirmacionVoz && !timerSegundoAudio) {
         ultimaAlertaFenomenoClave = claveAlerta;
         const esSismoGrave = principal.tipo === 'SISMO';
