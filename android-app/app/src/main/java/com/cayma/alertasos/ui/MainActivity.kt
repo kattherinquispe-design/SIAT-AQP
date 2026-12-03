@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.ViewModelProvider
 import com.cayma.alertasos.ai.OfflineAiEngine
 import com.cayma.alertasos.data.*
 import com.cayma.alertasos.location.AdaptiveLocationManager
@@ -72,11 +73,23 @@ class MainActivity : ComponentActivity() {
         val locationManager = AdaptiveLocationManager(this)
         val apiService = SosApiService.create()
         val dbLocal = AppDatabase.getDatabase(this)
+        val repository = EmergencyRepository(dbLocal.alertaDao(), apiService, offlineAiEngine)
+        val siatViewModel = ViewModelProvider(
+            this,
+            SiatViewModel.Factory(repository, sensoresManager)
+        )[SiatViewModel::class.java]
         val activarSosDesdeWidget = intent?.getBooleanExtra("ACTIVAR_SOS_INMEDIATO", false) == true
 
         setContent {
             AlertaArequipaTheme {
                 var perfilUsuario by remember { mutableStateOf(SessionManager.obtenerSesion(this)) }
+                val uiState by siatViewModel.uiState.collectAsState()
+                LaunchedEffect(perfilUsuario?.usuarioId) {
+                    perfilUsuario?.let {
+                        siatViewModel.evaluarRiesgoConIa(it.latitud, it.longitud, it.distrito)
+                        siatViewModel.sincronizarPendientesRoom()
+                    }
+                }
 
                 if (perfilUsuario == null) {
                     PantallaAutenticacionArequipa(
