@@ -2,6 +2,7 @@
 
 import android.content.Context
 import androidx.room.*
+import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "alertas_offline")
 data class AlertaLocalEntity(
@@ -44,6 +45,9 @@ interface AlertaDao {
 
     @Query("SELECT * FROM alertas_offline WHERE sincronizado = 0")
     suspend fun obtenerPendientes(): List<AlertaLocalEntity>
+
+    @Query("SELECT * FROM alertas_offline WHERE sincronizado = 0 ORDER BY timestamp DESC")
+    fun observarPendientesFlow(): Flow<List<AlertaLocalEntity>>
 
     @Query("UPDATE alertas_offline SET sincronizado = 1 WHERE id = :id")
     suspend fun marcarSincronizada(id: Int)

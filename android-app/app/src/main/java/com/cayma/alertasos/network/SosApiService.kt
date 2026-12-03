@@ -1,8 +1,11 @@
 ﻿package com.cayma.alertasos.network
 
+import com.cayma.alertasos.BuildConfig
+import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.*
+import java.util.concurrent.TimeUnit
 
 data class RegistroRequest(
     val nombre_completo: String,
@@ -233,6 +236,28 @@ data class NotaVozIaResponseDto(
     val accion_inmediata: String
 )
 
+data class EvaluarRiesgoIaRequest(
+    val latitud: Double,
+    val longitud: Double,
+    val distrito: String,
+    val persona_vulnerable_hogar: String = "Ninguna"
+)
+
+data class EvaluarRiesgoIaResponse(
+    val ok: Boolean = true,
+    val distrito: String = "Arequipa",
+    val inferencia_real: Boolean = false,
+    val estado_ia: String = "OK",
+    val motor_ia: String = "Ollama Local/VPS",
+    val modelo: String? = "qwen2.5:0.5b",
+    val latencia_ms: Int = 0,
+    val nivel_riesgo: String = "NORMAL",
+    val diagnostico_corto: String = "",
+    val accion_inmediata: String = "",
+    val unidad_recomendada: String = "NINGUNA",
+    val error_ia: String? = null
+)
+
 interface SosApiService {
     @POST("/api/v1/alertas/auth/registro")
     suspend fun registrarUsuario(@Body req: RegistroRequest): UsuarioApiResponse
@@ -248,6 +273,9 @@ interface SosApiService {
 
     @POST("/api/v1/alertas/transcribir-voz")
     suspend fun clasificarNotaVoz(@Body req: NotaVozIaRequestDto): NotaVozIaResponseDto
+
+    @POST("/api/v1/alertas/ia/evaluar-riesgo")
+    suspend fun evaluarRiesgoIa(@Body req: EvaluarRiesgoIaRequest): EvaluarRiesgoIaResponse
 
     @GET("/api/v1/alertas/mapa-calor")
     suspend fun obtenerMapaCalor(): MapaCalorResponse
@@ -275,13 +303,24 @@ interface SosApiService {
     ): MensajeChatDto
 
     companion object {
-        // 10.0.2.2 apunta a localhost de tu PC desde el emulador Android.
-        // Si usas celular fisico por USB/Wi-Fi, cambia por la IP local de tu PC (ej. http://192.168.1.X:8000/)
-        private const val BASE_URL = "http://10.0.2.2:8000/"
+        // Endpoint protegido via local.properties -> BuildConfig.API_BASE_URL (sin secretos en Git).
+        private val BASE_URL: String
+            get() {
+                val configured = BuildConfig.API_BASE_URL.ifBlank { "http://10.0.2.2:8000/" }
+                return if (configured.endsWith("/")) configured else "$configured/"
+            }
 
         fun create(): SosApiService {
+            val httpClient = OkHttpClient.Builder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .writeTimeout(8, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
+
             return Retrofit.Builder()
                 .baseUrl(BASE_URL)
+                .client(httpClient)
                 .addConverterFactory(GsonConverterFactory.create())
                 .build()
                 .create(SosApiService::class.java)

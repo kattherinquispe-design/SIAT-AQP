@@ -3,10 +3,10 @@ package com.cayma.alertasos.data
 import com.cayma.alertasos.ai.OfflineAiEngine
 import com.cayma.alertasos.network.AlertaRequest
 import com.cayma.alertasos.network.AlertaResponse
+import com.cayma.alertasos.network.EvaluarRiesgoIaRequest
 import com.cayma.alertasos.network.SosApiService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 
@@ -21,12 +21,13 @@ data class DiagnosticoIaResultado(
     val nivelRiesgo: String,
     val diagnosticoCorto: String,
     val accionInmediata: String,
-    val unidadRecomendada: String
+    val unidadRecomendada: String,
+    val errorIa: String? = null
 )
 
 /**
  * Repository Pattern (MVVM + UDF):
- * Aisla las fuentes de datos locales (Room SQLite), remotas (Retrofit API / Ollama VPS)
+ * Aisla las fuentes de datos locales (Room SQLite con Flow reactivo), remotas (Retrofit API / Ollama VPS)
  * y el motor de respaldo offline para evitar logica de negocio en Activities o Composables.
  * Todas las operaciones corren en Dispatchers.IO sin bloquear el hilo principal.
  */
@@ -36,9 +37,8 @@ class EmergencyRepository(
     private val offlineAiEngine: OfflineAiEngine
 ) {
 
-    fun observarPendientesOffline(): Flow<List<AlertaLocalEntity>> = flow {
-        emit(alertaDao.obtenerPendientes())
-    }.flowOn(Dispatchers.IO)
+    fun observarPendientesOffline(): Flow<List<AlertaLocalEntity>> =
+        alertaDao.observarPendientesFlow().flowOn(Dispatchers.IO)
 
     suspend fun obtenerPendientesCount(): Int = withContext(Dispatchers.IO) {
         alertaDao.obtenerPendientes().size
@@ -78,11 +78,13 @@ class EmergencyRepository(
                         tipo = item.tipo,
                         descripcion = item.descripcion,
                         nivel_bateria = item.nivelBateria,
-                        origen_offline_mesh = item.origenMesh,
+                        origen_offline_mesh = true,
                         tipo_sangre = item.tipoSangre,
                         alergias_condiciones = item.alergiasCondiciones,
                         persona_vulnerable_hogar = item.personaVulnerableHogar,
-                        contactos_emergencia = item.contactosEmergencia
+                        contactos_emergencia = item.contactosEmergencia,
+                        foto_base64 = item.fotoBase64,
+                        audio_transcripcion = item.audioTranscripcion
                     )
                 )
                 alertaDao.marcarSincronizada(item.id)
@@ -98,44 +100,51 @@ class EmergencyRepository(
         lat: Double,
         lng: Double,
         distrito: String,
+        personaVulnerable: String = "Ninguna",
         descripcion: String = ""
     ): Result<DiagnosticoIaResultado> = withContext(Dispatchers.IO) {
         try {
-            val t0 = System.currentTimeMillis()
-            val clima = apiService.obtenerFenomenosNaturales(lat, lng)
-            val latMs = (System.currentTimeMillis() - t0).toInt()
-            val diag = if (descripcion.isNotBlank()) {
-                offlineAiEngine.analizarEmergenciaOffline(descripcion, "sismo").accionRecomendada
-            } else {
-                "Monitoreo en vivo para $distrito (${clima.condicion_clima ?: "Estable"})."
-            }
+            val resp = apiService.evaluarRiesgoIa(
+                EvaluarRiesgoIaRequest(
+                    latitud = lat,
+                    longitud = lng,
+                    distrito = distrito,
+                    persona_vulnerable_hogar = personaVulnerable
+                )
+            )
             Result.success(
                 DiagnosticoIaResultado(
-                    inferenciaReal = true,
-                    motorIa = "Ollama VPS / SIAT-AQP",
-                    modelo = "siat-aqp-fast (qwen2.5:0.5b)",
-                    latenciaMs = latMs,
-                    nivelRiesgo = clima.riesgo_torrentera ?: "NORMAL",
-                    diagnosticoCorto = diag,
-                    accionInmediata = "Mantén GPS y alertas tempranas activas.",
-                    unidadRecomendada = "NINGUNA"
+                    inferenciaReal = resp.inferencia_real,
+                    motorIa = resp.motor_ia,
+                    modelo = resp.modelo ?: "qwen2.5:0.5b",
+                    latenciaMs = resp.latencia_ms,
+                    nivelRiesgo = resp.nivel_riesgo,
+                    diagnosticoCorto = resp.diagnostico_corto.ifBlank {
+                        "Evaluación ambiental en vivo para $distrito."
+                    },
+                    accionInmediata = resp.accion_inmediata.ifBlank {
+                        "Mantén tu GPS y alertas tempranas encendidas."
+                    },
+                    unidadRecomendada = resp.unidad_recomendada,
+                    errorIa = resp.error_ia
                 )
             )
         } catch (e: Exception) {
-            val local = offlineAiEngine.analizarEmergenciaOffline(
+            val local = offlineAiEngine.clasificarReporteSinInternet(
                 descripcion.ifBlank { "monitoreo preventivo $distrito" },
                 "sismo"
             )
             Result.success(
                 DiagnosticoIaResultado(
                     inferenciaReal = false,
-                    motorIa = "Respaldo Offline Local",
+                    motorIa = "Respaldo Offline Local (${local.motorUsado})",
                     modelo = "offline-fallback",
                     latenciaMs = 2,
-                    nivelRiesgo = "MODERADO",
-                    diagnosticoCorto = local.accionRecomendada,
-                    accionInmediata = local.accionRecomendada,
-                    unidadRecomendada = "SERENAZGO"
+                    nivelRiesgo = "SIN RED",
+                    diagnosticoCorto = "Sin conexión con servidor IA en $distrito. Clasificador local activo (${local.tipoClasificado}).",
+                    accionInmediata = "Mantén Bluetooth/GPS activos; se reintentará al recuperar señal.",
+                    unidadRecomendada = "SERENAZGO",
+                    errorIa = e.localizedMessage ?: "Error de red al consultar IA"
                 )
             )
         }

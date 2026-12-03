@@ -106,6 +106,13 @@ class MainActivity : ComponentActivity() {
                         dbLocal = dbLocal,
                         aiEngine = offlineAiEngine,
                         sensoresManager = sensoresManager,
+                        uiState = uiState,
+                        onReevaluarIa = { lat, lng ->
+                            perfilUsuario?.let { p ->
+                                siatViewModel.evaluarRiesgoConIa(lat, lng, p.distrito, p.personaVulnerableHogar)
+                            }
+                        },
+                        onSincronizarRoom = { siatViewModel.sincronizarPendientesRoom() },
                         activarSosInicial = activarSosDesdeWidget,
                         onCerrarSesion = {
                             SessionManager.cerrarSesion(this)
@@ -248,6 +255,9 @@ fun PantallaPrincipalArequipa(
     dbLocal: AppDatabase,
     aiEngine: OfflineAiEngine,
     sensoresManager: SensoresRiesgoManager,
+    uiState: SiatUiState = SiatUiState(),
+    onReevaluarIa: (Double, Double) -> Unit = { _, _ -> },
+    onSincronizarRoom: () -> Unit = {},
     activarSosInicial: Boolean = false,
     onCerrarSesion: () -> Unit
 ) {
@@ -1243,6 +1253,143 @@ fun PantallaPrincipalArequipa(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    // 0. TARJETA REACTIVA MVVM + UDF (StateFlow): IA OLLAMA + ESTADOS M3 (CARGA / ERROR / EXITO / VACIO)
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = SuperficieBlanca),
+                            shape = MaterialTheme.shapes.medium,
+                            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "🧠 Evaluación Interna IA (Ollama)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AzulOscuroTexto
+                                    )
+                                    TextButton(
+                                        onClick = { onReevaluarIa(miLat, miLng) },
+                                        enabled = !uiState.isLoading
+                                    ) {
+                                        Text(if (uiState.isLoading) "Analizando..." else "Re-evaluar")
+                                    }
+                                }
+
+                                when {
+                                    uiState.isLoading -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(20.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            Text(
+                                                "Consultando sensores en vivo e inferencia Ollama...",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = GrisTextoSecundario
+                                            )
+                                        }
+                                    }
+                                    uiState.diagnosticoIa != null -> {
+                                        val diag = uiState.diagnosticoIa
+                                        Surface(
+                                            color = if (diag.inferenciaReal) VerdeFondoSuave else CelesteSuave,
+                                            shape = MaterialTheme.shapes.small,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${diag.nivelRiesgo} • ${diag.motorIa} (${diag.latenciaMs} ms)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (diag.inferenciaReal) VerdeAyuda else AzulPrincipal
+                                                )
+                                                Text(
+                                                    text = diag.diagnosticoCorto,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = AzulOscuroTexto
+                                                )
+                                                Text(
+                                                    text = "🛡️ Acción: ${diag.accionInmediata}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = AzulPrincipal
+                                                )
+                                            }
+                                        }
+                                    }
+                                    uiState.isEmpty -> {
+                                        Text(
+                                            "Sin alertas pendientes. Presiona Re-evaluar para ejecutar análisis de riesgo.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = GrisTextoSecundario
+                                        )
+                                    }
+                                }
+
+                                if (!uiState.errorMessage.isNullOrBlank()) {
+                                    Surface(
+                                        color = RojoFondoSuave,
+                                        shape = MaterialTheme.shapes.small,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "⚠️ ${uiState.errorMessage}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = RojoInfrarrojo,
+                                            modifier = Modifier.padding(8.dp)
+                                        )
+                                    }
+                                }
+
+                                if (!uiState.successMessage.isNullOrBlank()) {
+                                    Surface(
+                                        color = VerdeFondoSuave,
+                                        shape = MaterialTheme.shapes.small,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "✅ ${uiState.successMessage}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = VerdeAyuda,
+                                            modifier = Modifier.padding(8.dp)
+                                        )
+                                    }
+                                }
+
+                                if (uiState.alertasPendientesRoom > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "💾 Cola Room pendiente: ${uiState.alertasPendientesRoom}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NaranjaAlerta
+                                        )
+                                        TextButton(onClick = onSincronizarRoom) {
+                                            Text("Sincronizar")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // 1. MONITOR MULTI-API DE FENOMENOS NATURALES EN TIEMPO REAL
                     item {
                         val c = climaMultiApiActual

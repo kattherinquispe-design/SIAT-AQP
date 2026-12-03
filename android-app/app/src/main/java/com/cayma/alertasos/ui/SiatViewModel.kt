@@ -49,7 +49,16 @@ class SiatViewModel(
                 _uiState.update { it.copy(riesgoSensor = sensorState) }
             }
         }
-        refrescarColaOffline()
+        viewModelScope.launch {
+            repository.observarPendientesOffline().collect { pendientes ->
+                _uiState.update {
+                    it.copy(
+                        alertasPendientesRoom = pendientes.size,
+                        isEmpty = pendientes.isEmpty() && it.diagnosticoIa == null
+                    )
+                }
+            }
+        }
     }
 
     fun refrescarColaOffline() {
@@ -64,17 +73,24 @@ class SiatViewModel(
         }
     }
 
-    fun evaluarRiesgoConIa(lat: Double, lng: Double, distrito: String, descripcion: String = "") {
+    fun evaluarRiesgoConIa(
+        lat: Double,
+        lng: Double,
+        distrito: String,
+        personaVulnerable: String = "Ninguna",
+        descripcion: String = ""
+    ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            val result = repository.evaluarRiesgoInterno(lat, lng, distrito, descripcion)
+            val result = repository.evaluarRiesgoInterno(lat, lng, distrito, personaVulnerable, descripcion)
             result.onSuccess { diag ->
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         isEmpty = false,
                         diagnosticoIa = diag,
-                        errorMessage = null
+                        errorMessage = if (!diag.inferenciaReal && !diag.errorIa.isNullOrBlank()) diag.errorIa else null,
+                        successMessage = if (diag.inferenciaReal) "Inferencia IA en vivo (${diag.modelo} · ${diag.latenciaMs} ms)" else null
                     )
                 }
             }.onFailure { err ->
